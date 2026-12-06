@@ -311,8 +311,9 @@ def describe_database(url: str, schemas: tuple[str, ...] = ()) -> list[str]:
     Two databases built differently - one by the migrations, one by ``create_all`` from the
     generated module - describe themselves line for line the same when the module lost nothing.
     PostgreSQL: relations and their kind, persistence, partitioning and inheritance; columns with
-    their type, NOT NULL, default, identity, generation, collation, dimensions and comment; every
-    constraint and index as the server prints it; sequences, domains, enums. MySQL and MariaDB:
+    their type, NOT NULL, default, identity, generation, collation, dimensions and comment; a
+    table's and a column's storage settings, each on a line of its own; every constraint and
+    index as the server prints it; sequences, domains, enums. MySQL and MariaDB:
     ``SHOW CREATE TABLE`` (keys sorted - their order is the order they were made in) and
     sequences. SQLite: its ``PRAGMA``s, each index's text, and the table's own options.
     """
@@ -348,7 +349,10 @@ def _describe_postgres(connection: Any, schemas: tuple[str, ...]) -> list[str]:
         "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
         "WHERE n.nspname IN :s AND c.relkind IN ('r', 'p', 'f')"
     ):
-        out.append(f"relation {tuple(row)}")
+        # A table's storage settings on a line of their own: the module does not carry them, so
+        # a test that sets one lets that line, and only that line, differ.
+        out.append(f"relation {tuple(row[:10])}")
+        out.append(f"relation storage {(row[0], row[1], row[10], row[11])}")
     for row in rows(
         "SELECT n.nspname, c.relname, a.attnum, a.attname, format_type(a.atttypid, a.atttypmod), "
         "a.attnotnull, pg_get_expr(d.adbin, d.adrelid), a.attidentity, a.attgenerated, "
@@ -362,7 +366,12 @@ def _describe_postgres(connection: Any, schemas: tuple[str, ...]) -> list[str]:
         "WHERE n.nspname IN :s AND c.relkind IN ('r', 'p', 'f') "
         "AND a.attnum > 0 AND NOT a.attisdropped"
     ):
-        out.append(f"column {tuple(row)}")
+        # A column's storage settings on a line of their own, as a table's. PostgreSQL's own
+        # options (`pg_attver` since 17.12, 18.7 and 19) are left out: they differ from table to
+        # table, and SQL cannot change them.
+        options = [o for o in row[15] or () if not o.startswith("pg_")] or None
+        out.append(f"column {tuple(row[:12])}")
+        out.append(f"column storage {(row[0], row[1], row[3], row[12], row[13], row[14], options)}")
     for row in rows(
         "SELECT n.nspname, c.relname, con.conname, pg_get_constraintdef(con.oid) "
         "FROM pg_constraint con JOIN pg_class c ON c.oid = con.conrelid "

@@ -864,7 +864,6 @@ A "-" is something that database does not have, or schemagen does not write ther
 | partitioned tables and their partitions | yes | yes | yes | - |
 | inheritance, `UNLOGGED` | yes | - | - | - |
 | table options: `ENGINE`, `DEFAULT CHARSET`, `COLLATE`, `ROW_FORMAT`, `STATS_PERSISTENT`, ... | - | yes | yes | - |
-| storage parameters (`fillfactor`...), `REPLICA IDENTITY`, a column's `STORAGE` and `STATISTICS` | yes | - | - | - |
 | `STRICT`, `WITHOUT ROWID` | - | - | - | yes |
 | views, in `view_metadata` (and materialized views, on PostgreSQL) | yes | yes | yes | yes |
 | other schemas, when listed in `schemas` | yes | yes | yes | - |
@@ -881,9 +880,6 @@ A "-" is something that database does not have, or schemagen does not write ther
   module - query them through the partitioned table. On MySQL and MariaDB, `create_all`
   partitions the table right after creating it, with the partitioning clause as the server
   prints it (`ALTER TABLE ... PARTITION BY RANGE (...) (PARTITION p0 ...)`).
-- **What `Table` cannot say** about a PostgreSQL table - its storage parameters, its replica
-  identity, a column's storage, compression or statistics target - is applied the same way, by
-  `ALTER TABLE ...` right after `create_all` creates the table.
 - **A domain** is written whole, `postgresql.DOMAIN("positive_int", sqlalchemy.INTEGER(), check=...)`,
   and `create_all` creates it. A domain with several checks is written with one, joined by `AND`;
   a `NOT NULL` domain's check is written without its name. A note says which.
@@ -908,6 +904,12 @@ Each of these gets a note when the database has one, naming them:
   table's own tablespace and publications: `create_all` builds the tables without them; a test
   that needs one runs the migrations. A collation of your own is noted too - a column using it
   is written `COLLATE` it, so create the collation before `create_all`.
+- PostgreSQL storage settings - a table's storage parameters (`fillfactor`, `autovacuum_...`), a
+  column's `STORAGE`, `COMPRESSION`, `STATISTICS` and options (`n_distinct`) - and a table's
+  `REPLICA IDENTITY`. They tune how rows are stored, how queries are planned and what logical
+  replication records: `create_all` builds the tables without them, and a test that needs one
+  runs the migrations. PostgreSQL's own column options, named `pg_...`, are not noted: they are
+  not part of the schema (17.12, 18.7 and 19 put `pg_attver` on every column).
 - A foreign key to a table that is not generated. On MySQL and MariaDB, a foreign key from a
   table in a listed schema to a table in the connection's own database is left out too: the
   module writes the own database's tables without its name, so it has no way to name the target,

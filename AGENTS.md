@@ -557,10 +557,11 @@ timestamps to `Instant`, PostgreSQL `TIMESTAMPTZ` to `OffsetDateTime`, JSON twic
   PostgreSQL default draws on (`pg_depend`, in its real schema), MySQL/MariaDB view columns'
   NOT NULL and collation. MySQL/MariaDB table options are written - from `SHOW CREATE TABLE` too
   where reflection does not read them - and partitioning is applied after the table
-  (`after_create` DDL), as are PostgreSQL storage parameters, replica identity and column
-  storage. **Nothing is dropped silently**: what no module can declare (routines, triggers,
-  composite types, extensions, invisible columns, unenforced checks, row level security,
-  policies, rules, collations...) gets one note per kind.
+  (`after_create` DDL). PostgreSQL storage settings and replica identity are noted, not written:
+  the framework has no use for them (`EKB-0602`). **Nothing is dropped silently**: what no
+  module can declare (routines, triggers, composite types, extensions, invisible columns,
+  unenforced checks, row level security, policies, rules, collations...) gets one note per
+  kind.
   `tests/integration/test_schemagen_round_trip.py` proves it: migrate A, generate, `create_all`
   into B, compare the two catalogs line by line, and each view's columns against
   `view_metadata.create_all` in C. The docs table says "yes" only where a case there covers it

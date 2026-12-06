@@ -804,13 +804,6 @@ class _Writer:
             lines.append(f"    schema={q(relation.schema)},")
         lines.append(")")
         lines += self.partitions(relation)
-        for sql in self.reflected.after_create.get((relation.schema, table.name), []):
-            # What `Table` cannot say, said by the statement that says it, after the table.
-            escaped = q(sql.replace("%", "%%").replace("%%(fullname)s", "%(fullname)s"))
-            lines.append(
-                f'sqlalchemy.event.listen({self.name_of(relation)}, "after_create", '
-                f"sqlalchemy.DDL({escaped}))"
-            )
         self.records[relation.key] = (
             self.record_of(relation),
             [
@@ -1450,6 +1443,14 @@ _UNWRITTEN = {
     "index comment": "create_all builds the index without it",
     "table in a tablespace of its own": "create_all builds it in the default tablespace",
     "publication": "create_all does not create one: replication is set up apart from the schema",
+    "storage setting": (
+        "they tune how PostgreSQL stores rows and plans queries; create_all builds the table "
+        "without them - a test that needs one runs the migrations"
+    ),
+    "replica identity": (
+        "they say what PostgreSQL logs of a changed row for logical replication; create_all "
+        "leaves each table on the default - a test that needs one runs the migrations"
+    ),
 }
 
 #: The plural of a kind where adding "s" is wrong.

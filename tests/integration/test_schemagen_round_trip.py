@@ -564,7 +564,17 @@ POSTGRES += (
         CREATE PUBLICATION rt_pub FOR TABLE opts;
         """,
         before=('CREATE COLLATION my_coll FROM "C"',),
-        differs=("('public', 't', 'r'", "t_pol", "t_rule", "t_stats", "'t_a'", "t_b_ck"),
+        differs=(
+            "('public', 't', 'r'",
+            "t_pol",
+            "t_rule",
+            "t_stats",
+            "'t_a'",
+            "t_b_ck",
+            "relation storage ('public', 'opts'",
+            "relation storage ('public', 'full_ident'",
+            "column storage ('public', 'opts'",
+        ),
         notes=(
             "tables with row level security schemagen does not write: t (forced)",
             "policies schemagen does not write: t_pol (on t)",
@@ -574,13 +584,13 @@ POSTGRES += (
             "t: check t_b_ck is NOT VALID",
             "collations schemagen does not write: my_coll",
             "publications schemagen does not write: rt_pub",
+            "storage settings schemagen does not write: opts (fillfactor=70), "
+            "opts.id (n_distinct=100), opts.v (STORAGE EXTERNAL, STATISTICS 500)",
+            "replica identities schemagen does not write: full_ident (FULL), "
+            "opts (USING INDEX opts_v)",
         ),
-        writes=(
-            '"ALTER TABLE %(fullname)s SET (fillfactor=70)"',
-            '"ALTER TABLE %(fullname)s REPLICA IDENTITY USING INDEX opts_v"',
-            '"ALTER TABLE %(fullname)s REPLICA IDENTITY FULL"',
-            '"ALTER TABLE %(fullname)s ALTER COLUMN v SET STORAGE EXTERNAL"',
-        ),
+        # Nothing is run after a table is created: the storage settings are only noted.
+        never=('"after_create"',),
     ),
 )
 
