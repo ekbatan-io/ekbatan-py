@@ -20,6 +20,7 @@ from db_scheduler.task import ExecutionContext
 from db_scheduler.task.schedule import NEVER, DisabledSchedule, FixedDelay, Schedule, Schedules
 from sqlalchemy import func, select
 
+from conftest import under_gevent
 from ekbatan.distributedjobs import DistributedJob, JobRegistry, job_registry
 from ekbatan.errors import ValidationError
 from fixtures.actions import (
@@ -596,6 +597,11 @@ class TestTimesFarFromNow:
         assert row.last_success == start
         assert row.execution_time == start + timedelta(hours=1)
 
+    @pytest.mark.skipif(
+        under_gevent(),
+        reason="importing croniter runs a subprocess, and under gevent that keeps multiprocessing "
+        "from seeing its children exit, which the migration tests after this one rely on",
+    )
     def test_a_cron_pattern_with_no_next_time_still_gets_its_row(self, registry):
         """February 30th never comes, so db-scheduler parks the job at its "never". A `TIMESTAMP`
         column refuses that row, and Java's registry then refused to start."""
