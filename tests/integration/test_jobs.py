@@ -9,14 +9,15 @@ after ``start()`` that the jobs are actually registered.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+import time
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
 import pytest
 from db_scheduler.clock import SettableClock
 from db_scheduler.task import ExecutionContext
-from db_scheduler.task.schedule import DisabledSchedule, FixedDelay, Schedule
+from db_scheduler.task.schedule import NEVER, DisabledSchedule, FixedDelay, Schedule, Schedules
 from sqlalchemy import func, select
 
 from ekbatan.distributedjobs import DistributedJob, JobRegistry, job_registry
@@ -547,3 +548,77 @@ class TestShutdownHook:
 
         assert jobs.scheduler.scheduler_state.is_shutting_down, "it was not stopped"
         assert ended == [signal.SIGTERM, 128 + signal.SIGTERM]
+
+
+class TestTimesFarFromNow:
+    """Java's `MysqlJobRegistryIntegrationTest` and `MariadbJobRegistryIntegrationTest`.
+
+    On MySQL and MariaDB a `TIMESTAMP` column ends in 2038 (2106 on MariaDB 11.5 and later) and
+    refuses the year 2500 that db-scheduler writes as "never" when a cron pattern has no next
+    time. Java's jobs table had such columns until its 1.2.0; this port's has always been
+    `DATETIME(6)`, holding UTC whatever the process's zone. These keep it so, on every dialect.
+    """
+
+    @staticmethod
+    def _registry(registry, job: DistributedJob, clock: SettableClock | None = None):
+        return (
+            job_registry().data_source(registry.default.primary).with_job(job).build_manual(clock)
+        )
+
+    @staticmethod
+    def _row(registry, job: DistributedJob):
+        with registry.default.connection(readonly=True) as conn:
+            return conn.execute(
+                select(SCHEDULED_TASKS).where(SCHEDULED_TASKS.c.task_name == job.name())
+            ).one()
+
+    @pytest.fixture
+    def process_on_tokyo_time(self, monkeypatch):
+        """Tokyo is nine hours ahead of UTC all year, so a local time written by mistake is nine
+        hours off. Puts the test run's own zone back afterwards."""
+        monkeypatch.setenv("TZ", "Asia/Tokyo")
+        time.tzset()
+        assert datetime.now().astimezone().utcoffset() == timedelta(hours=9)
+        yield
+        monkeypatch.undo()
+        time.tzset()
+
+    def test_a_job_runs_and_is_rescheduled_in_the_year_2500(self, registry):
+        job = CountingJob(f"far-{uuid4()}", FixedDelay.of(timedelta(hours=1)))
+        start = datetime(2500, 6, 15, 10, 0)
+        jobs = self._registry(registry, job, SettableClock(start))
+
+        jobs.start()
+        jobs.scheduler.run_any_due_executions()
+
+        assert job.count == 1
+        row = self._row(registry, job)
+        assert row.last_success == start
+        assert row.execution_time == start + timedelta(hours=1)
+
+    def test_a_cron_pattern_with_no_next_time_still_gets_its_row(self, registry):
+        """February 30th never comes, so db-scheduler parks the job at its "never". A `TIMESTAMP`
+        column refuses that row, and Java's registry then refused to start."""
+        job = CountingJob(f"never-{uuid4()}", Schedules.cron("0 0 0 30 2 *"))
+        jobs = self._registry(registry, job)
+
+        jobs.start()
+
+        assert self._row(registry, job).execution_time == NEVER.replace(tzinfo=None)
+
+    @pytest.mark.skipif(not hasattr(time, "tzset"), reason="time.tzset is Unix-only")
+    def test_a_runs_times_are_saved_as_utc_whatever_the_process_zone(
+        self, registry, process_on_tokyo_time
+    ):
+        job = CountingJob(f"utc-{uuid4()}", FixedDelay.of(timedelta(hours=1)))
+        before = datetime.now(UTC).replace(tzinfo=None)
+        jobs = self._registry(registry, job)
+
+        jobs.start()
+        jobs.scheduler.run_any_due_executions()
+        after = datetime.now(UTC).replace(tzinfo=None)
+
+        assert job.count == 1
+        row = self._row(registry, job)
+        assert before <= row.last_success <= after
+        assert row.execution_time == row.last_success + timedelta(hours=1)
