@@ -12,7 +12,6 @@ import pytest
 
 from ekbatan.schemagen._reflect import (
     index_parts,
-    mysql_table_parts,
     split_top_level,
     sqlite_table_parts,
     unquote,
@@ -81,45 +80,28 @@ def test_unquote(token: str, name: str) -> None:
 # -- SQLite's table text ----------------------------------------------------------------------
 
 
-def test_sqlite_column_collations_are_read_and_a_default_saying_collate_is_not() -> None:
-    parts = sqlite_table_parts(
-        "CREATE TABLE t (id INTEGER PRIMARY KEY, a VARCHAR(20) COLLATE NOCASE, "
-        'b TEXT DEFAULT \'x COLLATE y\', "c d" TEXT NOT NULL COLLATE "RTRIM", '
-        "CONSTRAINT k CHECK (a <> 'COLLATE'))"
-    )
-    assert parts.collations == {"a": "NOCASE", "c d": "RTRIM"}
-
-
 @pytest.mark.parametrize(
-    ("statement", "alias", "options"),
+    ("statement", "alias", "autoincrement"),
     [
-        ("CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT)", "id", ("AUTOINCREMENT",)),
-        ("CREATE TABLE t (id integer primary key, v TEXT)", "id", ()),
-        ("CREATE TABLE t (id INTEGER, v TEXT, PRIMARY KEY (id))", "id", ()),
-        ("CREATE TABLE t (id INTEGER, v TEXT, PRIMARY KEY (id AUTOINCREMENT))", "id", ()),
+        ("CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT)", "id", True),
+        ("CREATE TABLE t (id integer primary key, v TEXT)", "id", False),
+        ("CREATE TABLE t (id INTEGER, v TEXT, PRIMARY KEY (id))", "id", False),
+        ("CREATE TABLE t (id INTEGER, v TEXT, PRIMARY KEY (id AUTOINCREMENT))", "id", True),
         # Not the rowid's alias: another type, DESC, two columns, or no rowid at all.
-        ("CREATE TABLE t (id INT PRIMARY KEY)", None, ()),
-        ("CREATE TABLE t (id BIGINT PRIMARY KEY)", None, ()),
-        ("CREATE TABLE t (id INTEGER PRIMARY KEY DESC)", None, ()),
-        ("CREATE TABLE t (a INTEGER, b INTEGER, PRIMARY KEY (a, b))", None, ()),
-        ("CREATE TABLE t (k INTEGER PRIMARY KEY, v INT) WITHOUT ROWID", None, ("WITHOUT ROWID",)),
-        ("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT) STRICT", "id", ("STRICT",)),
-        (
-            "CREATE TABLE t (k TEXT PRIMARY KEY) STRICT, WITHOUT ROWID",
-            None,
-            ("STRICT", "WITHOUT ROWID"),
-        ),
+        ("CREATE TABLE t (id INT PRIMARY KEY)", None, False),
+        ("CREATE TABLE t (id BIGINT PRIMARY KEY)", None, False),
+        ("CREATE TABLE t (id INTEGER PRIMARY KEY DESC)", None, False),
+        ("CREATE TABLE t (a INTEGER, b INTEGER, PRIMARY KEY (a, b))", None, False),
+        ("CREATE TABLE t (k INTEGER PRIMARY KEY, v INT) WITHOUT ROWID", None, False),
+        ("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT) STRICT", "id", False),
+        ("CREATE TABLE t (k TEXT PRIMARY KEY) STRICT, WITHOUT ROWID", None, False),
     ],
 )
-def test_sqlite_rowid_alias_and_table_options(
-    statement: str, alias: str | None, options: tuple[str, ...]
+def test_sqlite_rowid_alias_and_autoincrement(
+    statement: str, alias: str | None, autoincrement: bool
 ) -> None:
     parts = sqlite_table_parts(statement)
-    assert parts.rowid_alias == alias
-    expected = options
-    if "AUTOINCREMENT)" in statement:
-        expected = ("AUTOINCREMENT",)
-    assert parts.options == expected
+    assert (parts.rowid_alias, parts.autoincrement) == (alias, autoincrement)
 
 
 # -- what a column given as the database spells its type reads back as -------------------------
@@ -162,55 +144,7 @@ def test_a_spelled_type_reads_as_what_every_driver_gives(
     assert spelled_type(kind, spelled) == expected
 
 
-# -- MySQL's and MariaDB's text of a table ----------------------------------------------------
-
-
-def test_mysql_partitioning_is_read_whole_from_its_versioned_comment() -> None:
-    created = (
-        "CREATE TABLE `r` (\n  `id` int NOT NULL,\n  `d` date NOT NULL,\n"
-        "  PRIMARY KEY (`id`,`d`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 "
-        "COLLATE=utf8mb4_0900_ai_ci STATS_PERSISTENT=0\n"
-        "/*!50100 PARTITION BY LIST (`id`)\n"
-        "(PARTITION a VALUES IN (1,2) ENGINE = InnoDB,\n"
-        " PARTITION b VALUES IN (3) ENGINE = InnoDB) */"
-    )
-    found = mysql_table_parts(created)
-    assert found.partitioning == (
-        "PARTITION BY LIST (`id`)\n(PARTITION a VALUES IN (1,2) ENGINE = InnoDB,\n"
-        " PARTITION b VALUES IN (3) ENGINE = InnoDB)"
-    )
-    assert found.options == (
-        ("ENGINE", "InnoDB"),
-        ("DEFAULT CHARSET", "utf8mb4"),
-        ("COLLATE", "utf8mb4_0900_ai_ci"),
-        ("STATS_PERSISTENT", "0"),
-    )
-    assert found.unread == ""
-
-
-def test_mariadb_partitioning_is_bare_and_quoted_options_keep_their_quotes() -> None:
-    created = (
-        "CREATE TABLE `r` (\n  `id` int(11) NOT NULL\n) ENGINE=InnoDB "
-        "COMMENT='it''s, = here' /*!80016 ENCRYPTION='N' */ TABLESPACE `ts`\n"
-        " PARTITION BY HASH (`id`)\nPARTITIONS 4"
-    )
-    found = mysql_table_parts(created)
-    assert found.partitioning == "PARTITION BY HASH (`id`)\nPARTITIONS 4"
-    assert found.options == (
-        ("ENGINE", "InnoDB"),
-        ("COMMENT", "'it''s, = here'"),
-        ("ENCRYPTION", "'N'"),
-    )
-    # What is not NAME=value is not guessed at: the run notes it.
-    assert found.unread == "TABLESPACE `ts`"
-
-
-def test_a_table_with_no_options_or_partitions() -> None:
-    found = mysql_table_parts("CREATE TABLE `t` (\n  `id` int NOT NULL\n)")
-    assert (found.partitioning, found.options, found.unread) == (None, (), "")
-
-
-def test_sqlite_foreign_keys_are_read_with_deferrable_wherever_it_is_written() -> None:
+def test_sqlite_foreign_keys_are_read_with_their_columns_and_names() -> None:
     from ekbatan.schemagen._reflect import SqliteForeignKey
 
     found = sqlite_table_parts(
@@ -222,24 +156,11 @@ def test_sqlite_foreign_keys_are_read_with_deferrable_wherever_it_is_written() -
         "    ON UPDATE CASCADE\n    DEFERRABLE INITIALLY IMMEDIATE)"
     ).foreign_keys
     assert found == (
-        SqliteForeignKey(("p",), False, False),
-        SqliteForeignKey(("q",), True, True, name="q_fk"),
-        SqliteForeignKey(("r",), False, False),
-        SqliteForeignKey(("a", "b"), True, False),
+        SqliteForeignKey(("p",)),
+        SqliteForeignKey(("q",), name="q_fk"),
+        SqliteForeignKey(("r",)),
+        SqliteForeignKey(("a", "b")),
     )
-
-
-def test_sqlite_generated_columns_are_read_each_on_its_own() -> None:
-    found = sqlite_table_parts(
-        "CREATE TABLE g (id INTEGER PRIMARY KEY, qty INT,\n"
-        "  doubled INT GENERATED ALWAYS AS (qty * 2) STORED, virt INT AS (qty + 1),\n"
-        "  v2 AS (f(qty, ')')) VIRTUAL, label TEXT DEFAULT 'AS (x)')"
-    ).generated
-    assert found == {
-        "doubled": ("qty * 2", True),
-        "virt": ("qty + 1", False),
-        "v2": ("f(qty, ')')", False),
-    }
 
 
 @pytest.mark.parametrize(

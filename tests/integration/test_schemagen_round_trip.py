@@ -4,9 +4,11 @@ For each case: the migration runs into a fresh database A; ``generate`` reads A 
 module; the module is imported; ``metadata.create_all`` builds a second fresh database B from it;
 then A and B describe themselves from their own catalogs (``schemagen_support.describe_database``)
 and the two descriptions must be the same, line for line. A line that differs is something the
-module lost or wrote wrong - unless the case names it as a difference schemagen means to make,
-and then a note must say so at generation time. Views are compared too: their columns in A,
-against the tables ``view_metadata.create_all`` builds from the module in a third database C.
+module lost or wrote wrong - unless the case names it as a difference schemagen means to make:
+one a note says at generation time, or a part of the database schemagen does not write at all
+(a generated column's formula, ``DEFERRABLE``, ``EXCLUDE``...). Views are compared too: their
+columns in A, against the tables ``view_metadata.create_all`` builds from the module in a third
+database C.
 
     uv run pytest tests/integration/test_schemagen_round_trip.py --dialects=all
 
@@ -44,7 +46,7 @@ class Trip:
     #: Other schemas to read (PostgreSQL), created empty on B first.
     schemas: tuple[str, ...] = ()
     #: Lines allowed to differ, by a piece of their text - each a difference schemagen makes on
-    #: purpose and says so in a note.
+    #: purpose: noted, or a part it does not write at all.
     differs: tuple[str, ...] = ()
     #: Pieces of text the notes must hold.
     notes: tuple[str, ...] = ()
@@ -55,7 +57,9 @@ class Trip:
 
 
 POSTGRES = (
-    # C6, C7, K3, K4, K8, K9, K10, T3, O11: keys, identities and sequences, all their options.
+    # C6, C7, K3, K4, K8, K9, K10, T3, O11: keys, identities and sequences, all their options -
+    # and what schemagen does not write of a key: MATCH FULL, DEFERRABLE, NULLS NOT DISTINCT,
+    # INCLUDE, EXCLUDE.
     Trip(
         "keys_and_sequences",
         """
@@ -92,14 +96,35 @@ POSTGRES = (
         );
         """,
         # The SERIAL of a column that is not the key: PostgreSQL records that the sequence
-        # belongs to its column; SQLAlchemy cannot say so. The sequence is the same.
-        differs=("serial_col", "small_serial"),
+        # belongs to its column; SQLAlchemy cannot say so. The sequence is the same. The keys
+        # are built without what schemagen does not write of them, and the EXCLUDEs not at all.
+        differs=(
+            "serial_col",
+            "small_serial",
+            "child_parent_fk",
+            "child_ab_uq",
+            "child_name_uq",
+            "child_no_overlap",
+            "child_expr_excl",
+            "single_deferred_pkey",
+            "pair_pk",
+        ),
         writes=(
             "STANDALONE_SEQ = sqlalchemy.Sequence(",
             "PLAIN_SEQ = sqlalchemy.Sequence(",
-            "postgresql.ExcludeConstraint(",
-            'match="FULL"',
-            "postgresql_nulls_not_distinct=True",
+            'sqlalchemy.ForeignKeyConstraint(["a", "b"], ["parent.a", "parent.b"], '
+            'name="child_parent_fk", ondelete="RESTRICT", onupdate="CASCADE")',
+            'sqlalchemy.UniqueConstraint("a", "b", name="child_ab_uq")',
+            'sqlalchemy.UniqueConstraint("name", name="child_name_uq")',
+            'sqlalchemy.PrimaryKeyConstraint("a", "b", name="pair_pk")',
+        ),
+        never=(
+            "ExcludeConstraint",
+            "match=",
+            "deferrable",
+            "initially",
+            "nulls_not_distinct",
+            "postgresql_include",
         ),
     ),
     # T10, T13, C15: domains whole, a domain column's own NOT NULL and default, array dimensions.
@@ -129,7 +154,9 @@ POSTGRES = (
         notes=("domain two_checks has 2 checks",),
         writes=("dimensions=2", "dimensions=3", "    grid: list[list[int]] | None"),
     ),
-    # O4-O7, O1, O2: what a table is beyond its columns, schemas and names.
+    # O4-O7, O1, O2: views, materialized views, schemas and names - and what schemagen does not
+    # write of a table: its partitioning (each partition is a table of its own), inheritance and
+    # UNLOGGED.
     Trip(
         "relation_kinds",
         """
@@ -154,15 +181,19 @@ POSTGRES = (
         CREATE TABLE "Mixed Case" ("Some Col" INT PRIMARY KEY, "select" INT, "with-dash" TEXT);
         """,
         schemas=("audit",),
-        notes=("measurements is partitioned",),
         writes=(
-            'postgresql_partition_by="RANGE (logdate)"',
-            'postgresql_inherits="cities"',
-            'prefixes=["UNLOGGED"]',
-            "CAPITALS.add_is_dependent_on(CITIES)",
+            "MEASUREMENTS = sqlalchemy.Table(",
+            "MEASUREMENTS_2026 = sqlalchemy.Table(",
+            "MEASUREMENTS_2026_EU = sqlalchemy.Table(",
+            "CAPITALS = sqlalchemy.Table(",
+            "SCRATCH = sqlalchemy.Table(",
         ),
         never=(
-            "MEASUREMENTS_2026 =",
+            "partition",
+            "inherits",
+            "UNLOGGED",
+            "add_is_dependent_on",
+            '"after_create"',
             'MV_NAMES = sqlalchemy.Table(\n    "mv_names",\n    metadata',
         ),
     ),
@@ -244,7 +275,8 @@ CURRENT_TIME_DEFAULTS = Trip(
 
 MYSQL = (
     CURRENT_TIME_DEFAULTS,
-    # O8, T17, T21: table options, ZEROFILL widths, SRID; and the notes of what is not written.
+    # T17, T21: ZEROFILL widths, SRID; the notes of what is not written; and table options,
+    # which schemagen does not write.
     Trip(
         "tables_and_notes",
         """
@@ -272,11 +304,8 @@ MYSQL = (
             "index comments schemagen does not write: t_commented (on t)",
             "invisible indexes schemagen does not write: t_hidden (on t)",
         ),
-        writes=(
-            'mysql_default_charset="latin1"',
-            'mysql_engine="MyISAM"',
-            'sql_type("point SRID 4326")',
-        ),
+        writes=('sql_type("point SRID 4326")',),
+        never=("mysql_default_charset", "mysql_engine", "mysql_row_format", "mysql_collate"),
     ),
     # K15-K17: functional key parts, DESC, prefixes, FULLTEXT and SPATIAL.
     Trip(
@@ -301,7 +330,8 @@ MYSQL = (
 
 MARIADB = (
     CURRENT_TIME_DEFAULTS,
-    # O11, C5, K5, O8, O9: sequences, the defaults reflection drops, named column checks.
+    # O11, C5, K5, O9: sequences, the defaults reflection drops, named column checks; table
+    # options are not written.
     Trip(
         "sequences_and_notes",
         """
@@ -325,7 +355,8 @@ MARIADB = (
             "ignored indexes schemagen does not write: t_ignored (on t)",
             "system-versioned tables schemagen does not write: versioned",
         ),
-        writes=("S_STANDALONE = sqlalchemy.Sequence(", 'mariadb_engine="Aria"'),
+        writes=("S_STANDALONE = sqlalchemy.Sequence(",),
+        never=("mariadb_engine", "mariadb_default_charset", "mariadb_row_format"),
     ),
     # K16-K17: MariaDB has no functional key parts; DESC since 10.8.
     Trip(
@@ -345,7 +376,8 @@ MARIADB = (
 )
 
 SQLITE = (
-    # T24, T25, C10, C11, O10: what only SQLite's own text of a table says.
+    # T24, T25, C10, C11: what only SQLite's own text of a table says - AUTOINCREMENT, the
+    # rowid's alias, a column with no type; STRICT, WITHOUT ROWID and COLLATE are not written.
     Trip(
         "table_text",
         """
@@ -359,15 +391,16 @@ SQLITE = (
         CREATE TABLE wr (k TEXT PRIMARY KEY, v INT) WITHOUT ROWID;
         CREATE TABLE st (id INTEGER PRIMARY KEY, v TEXT, n INT, a ANY) STRICT;
         """,
+        # A table WITHOUT ROWID keeps its rows in its key's index; rebuilt with a rowid, the
+        # index holds the rowid instead.
+        differs=("sqlite_autoindex_wr_1",),
         writes=(
             "sqlite_autoincrement=True",
-            "sqlite_with_rowid=False",
-            "sqlite_strict=True",
-            'sqlalchemy.VARCHAR(length=20, collation="NOCASE")',
+            'sqlalchemy.Column("a", sqlalchemy.VARCHAR(length=20))',
             'sqlalchemy.Column("anything", sql_type(""))',
             "        id: int | Unset = UNSET,",
         ),
-        never=("autoincrement=False",),
+        never=("autoincrement=False", "sqlite_with_rowid", "sqlite_strict", "collation="),
     ),
     # K19-K21: SQLite's reflection skips an index on an expression and drops DESC and COLLATE.
     Trip(
@@ -388,8 +421,9 @@ SQLITE = (
 # -- added after the independent review (EKB-0450-) -----------------------------------------
 
 POSTGRES += (
-    # C12, C13, T12, K2, K5, K7, O1, O3: generated columns, comments, enums shared, in another
-    # schema and in arrays, a self-referencing key and a key to a unique column, views on views.
+    # C13, T12, K2, K5, K7, O1, O3: comments, enums shared, in another schema and in arrays, a
+    # self-referencing key and a key to a unique column, views on views. A generated column is
+    # written as a plain one, filled by the database; a column's collation is not written.
     Trip(
         "columns_enums_keys_views",
         """
@@ -413,12 +447,19 @@ POSTGRES += (
         CREATE VIEW rt_enum.v_ratings AS SELECT id, lv FROM rt_enum.ratings;
         """,
         schemas=("rt_enum",),
+        differs=("'doubled'",),
+        writes=(
+            'sqlalchemy.Column("doubled", sqlalchemy.INTEGER())',
+            'sqlalchemy.Column("name", sqlalchemy.TEXT())',
+            "        doubled: int | Unset | None = UNSET,",
+        ),
+        never=("Computed", "collation="),
     ),
 )
 
-#: C8, C12, C13, T18, K2, K5, K7, O3 on MySQL and MariaDB: AUTO_INCREMENT, generated columns,
-#: comments, ENUM and SET, collation, checks, a self-referencing key and a key to a unique
-#: column, views on views.
+#: C8, C13, T18, K2, K5, K7, O3 on MySQL and MariaDB: AUTO_INCREMENT, comments, ENUM and SET,
+#: checks, a self-referencing key and a key to a unique column, views on views. A generated
+#: column is written as a plain one; a column's collation is not written.
 _MY_COLUMNS = Trip(
     "columns_enums_keys_views",
     """
@@ -438,12 +479,16 @@ _MY_COLUMNS = Trip(
     CREATE VIEW v_people AS SELECT id, m, qty, name FROM people;
     CREATE VIEW v_v AS SELECT id, qty * 3 AS tripled, name FROM v_people;
     """,
+    differs=("`doubled`", "`virt`"),
     # A view's NOT NULL column is not `| None` in its record.
     writes=(
         '        m: Literal["sad", "ok", "happy"],\n'
         "        qty: int | None,\n"
         "        name: str | None,\n",
+        "        doubled: int | Unset | None = UNSET,",
+        "        virt: int | Unset | None = UNSET,",
     ),
+    never=("Computed", "collation="),
 )
 
 #: O1 on MySQL and MariaDB: another database, read as a schema, with keys within it and into it.
@@ -501,7 +546,7 @@ POSTGRES += (
     ),
 )
 
-#: MySQL and MariaDB partitioning, every kind.
+#: MySQL and MariaDB partitioning, every kind: schemagen writes each table unpartitioned.
 _MY_PARTITIONS = Trip(
     "partitions",
     """
@@ -518,24 +563,12 @@ _MY_PARTITIONS = Trip(
       PARTITION BY RANGE COLUMNS (c)
       (PARTITION a VALUES LESS THAN ('m'), PARTITION b VALUES LESS THAN (MAXVALUE));
     """,
-    notes=("p_range is partitioned",),
+    writes=("P_RANGE = sqlalchemy.Table(", "P_SUB = sqlalchemy.Table("),
+    never=("PARTITION", "partition", '"after_create"'),
 )
 
 MYSQL += (_MY_PARTITIONS,)
 MARIADB += (_MY_PARTITIONS,)
-
-#: O8: table options SQLAlchemy's reflection does not read, read from the table's own text.
-_MY_UNREAD_OPTIONS = Trip(
-    "unread_table_options",
-    """
-    CREATE TABLE st (id INT PRIMARY KEY) STATS_PERSISTENT=0 STATS_AUTO_RECALC=1
-      STATS_SAMPLE_PAGES=20;
-    """,
-    writes=('_stats_persistent="0"', '_stats_auto_recalc="1"', '_stats_sample_pages="20"'),
-)
-
-MYSQL += (_MY_UNREAD_OPTIONS,)
-MARIADB += (_MY_UNREAD_OPTIONS,)
 
 POSTGRES += (
     # What SQLAlchemy cannot declare on PostgreSQL is said in a note, each by name.
@@ -565,7 +598,7 @@ POSTGRES += (
         """,
         before=('CREATE COLLATION my_coll FROM "C"',),
         differs=(
-            "('public', 't', 'r'",
+            "relation ('public', 't',",
             "t_pol",
             "t_rule",
             "t_stats",
@@ -589,13 +622,15 @@ POSTGRES += (
             "replica identities schemagen does not write: full_ident (FULL), "
             "opts (USING INDEX opts_v)",
         ),
-        # Nothing is run after a table is created: the storage settings are only noted.
-        never=('"after_create"',),
+        # Nothing is run after a table is created: the storage settings are only noted. The
+        # column's collation is not written.
+        never=('"after_create"', "collation="),
     ),
 )
 
 SQLITE += (
-    # K7, K8: every way SQLite says a foreign key's actions and DEFERRABLE.
+    # K7, K8: every way SQLite says a foreign key's actions and name; DEFERRABLE is not
+    # written.
     Trip(
         "foreign_keys",
         """
@@ -614,19 +649,20 @@ SQLITE += (
         """,
         writes=(
             'sqlalchemy.ForeignKeyConstraint(["a", "b"], ["cp.a", "cp.b"], ondelete="CASCADE", '
-            'onupdate="CASCADE", deferrable=True, initially="DEFERRED")',
-            'sqlalchemy.ForeignKeyConstraint(["q"], ["inl.id"], onupdate="SET NULL", '
-            'deferrable=True, initially="DEFERRED")',
+            'onupdate="CASCADE")',
+            'sqlalchemy.ForeignKeyConstraint(["q"], ["inl.id"], onupdate="SET NULL")',
             'sqlalchemy.ForeignKeyConstraint(["p"], ["cc.id"], ondelete="CASCADE")',
             # A column's own CONSTRAINT name, which SQLAlchemy's reflection does not read.
             'sqlalchemy.ForeignKeyConstraint(["code"], ["uq.code"], name="to_uq_fk", '
             'ondelete="RESTRICT")',
         ),
+        never=("deferrable", "initially"),
     ),
 )
 
 SQLITE += (
-    # C12, K2, K5, O3: generated columns, named checks and uniques, views on views.
+    # K2, K5, O3: named checks and uniques, views on views. A generated column is written as a
+    # plain one, filled by the database.
     Trip(
         "columns_keys_views",
         """
@@ -640,6 +676,12 @@ SQLITE += (
         CREATE VIEW v_g AS SELECT id, qty, code FROM g;
         CREATE VIEW v_v AS SELECT id, qty * 3 AS tripled, code FROM v_g;
         """,
+        differs=("'doubled'", "'virt'"),
+        writes=(
+            "        doubled: int | Unset | None = UNSET,",
+            "        virt: int | Unset | None = UNSET,",
+        ),
+        never=("Computed",),
     ),
 )
 

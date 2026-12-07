@@ -178,7 +178,6 @@ def test_the_names_cover_what_the_writer_and_the_type_table_write() -> None:
         "metadata",
         "index",
         "sequence",
-        "computed",
         "identity",
         "nulltype",
         "uniqueconstraint",

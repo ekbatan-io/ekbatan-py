@@ -367,7 +367,8 @@ CREATE VIEW parent_totals AS SELECT id, qty FROM parents;
 """,
 }
 #: SQLite's foreign keys spelled every way its reflection reads differently: a column's own
-#: REFERENCES with actions, and a table-level one with DEFERRABLE on a line of its own.
+#: REFERENCES with actions, and a table-level one going on over more lines (its DEFERRABLE is
+#: not written).
 SHAPE["sqlite"] = SHAPE["sqlite"].replace(
     "    label VARCHAR(20),\n    CONSTRAINT pk_children",
     "    label VARCHAR(20),\n    code VARCHAR(10),\n"
@@ -389,7 +390,7 @@ def _shape(url: str) -> dict[str, Any]:
                     c["nullable"],
                     " ".join(str(c["default"]).lower().split()) if c.get("default") else None,
                     c.get("comment"),
-                    bool(c.get("computed")),
+                    # A generated column's formula is not written: rebuilt, it is a plain one.
                     bool(c.get("identity")),
                 )
                 for c in found.get_columns(table)
@@ -429,21 +430,12 @@ def _shape(url: str) -> dict[str, Any]:
             if db.dialect.name == "sqlite":
                 # SQLAlchemy's own reading of a SQLite foreign key misses a column's
                 # REFERENCES actions, so both sides would agree on nothing: SQLite's own word.
-                from ekbatan.schemagen._reflect import sqlite_table_parts
-
                 with db.connect() as connection:
                     # Sorted: SQLite numbers a table's keys in an order of its own.
                     shape[f"{table}.pragma_fks"] = sorted(
                         tuple(row)[2:]
                         for row in connection.exec_driver_sql(f"PRAGMA foreign_key_list({table})")
                     )
-                    sql = connection.exec_driver_sql(
-                        "SELECT sql FROM sqlite_master WHERE name = ?", (table,)
-                    ).scalar_one()
-                shape[f"{table}.deferrable"] = sorted(
-                    (k.columns, k.deferrable, k.initially_deferred)
-                    for k in sqlite_table_parts(str(sql)).foreign_keys
-                )
         shape["views"] = sorted(found.get_view_names())
         shape["tables"] = sorted(found.get_table_names())
         return shape

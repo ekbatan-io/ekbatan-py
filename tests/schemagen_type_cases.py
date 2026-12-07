@@ -253,13 +253,13 @@ MYSQL = (
     Case(
         "varchar_latin1",
         "VARCHAR(10) CHARACTER SET latin1",
-        'mysql.VARCHAR(length=10, charset="latin1", collation="latin1_swedish_ci")',
+        "sqlalchemy.VARCHAR(length=10)",
         "café",
     ),
     Case(
         "varchar_bin",
         "VARCHAR(10) COLLATE utf8mb4_bin",
-        'mysql.VARCHAR(length=10, charset="utf8mb4", collation="utf8mb4_bin")',
+        "sqlalchemy.VARCHAR(length=10)",
         "Abc",
     ),
     Case("tinytext", "TINYTEXT", "mysql.TINYTEXT()", "short", where=False),

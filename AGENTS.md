@@ -550,15 +550,17 @@ timestamps to `Instant`, PostgreSQL `TIMESTAMPTZ` to `OffsetDateTime`, JSON twic
   rule gets a case there.
 - **What reflection misses is read from the catalog** (`schemagen/_reflect.py`): index elements
   as the database writes them (sort order, `COLLATE`, MySQL functional parts, SQLite expression
-  indexes), PostgreSQL domains whole, `EXCLUDE` and `DEFERRABLE` keys, partitions, inheritance,
-  `UNLOGGED`, array dimensions, every sequence with its options (PostgreSQL, MariaDB), MariaDB's
-  `nextval` defaults, MySQL's `SRID`, SQLite's `COLLATE`/`AUTOINCREMENT`/`STRICT`/`WITHOUT
-  ROWID`, foreign key actions (`PRAGMA foreign_key_list`) and generated columns, the sequence a
-  PostgreSQL default draws on (`pg_depend`, in its real schema), MySQL/MariaDB view columns'
-  NOT NULL and collation. MySQL/MariaDB table options are written - from `SHOW CREATE TABLE` too
-  where reflection does not read them - and partitioning is applied after the table
-  (`after_create` DDL). PostgreSQL storage settings and replica identity are noted, not written:
-  the framework has no use for them (`EKB-0602`). **Nothing is dropped silently**: what no
+  indexes), PostgreSQL domains whole, array dimensions, every sequence with its options
+  (PostgreSQL, MariaDB), MariaDB's `nextval` defaults, MySQL's `SRID`, SQLite's `AUTOINCREMENT`
+  and rowid alias, foreign key actions (`PRAGMA foreign_key_list`), the sequence a PostgreSQL
+  default draws on (`pg_depend`, in its real schema), MySQL/MariaDB view columns' NOT NULL.
+  **Not written, and not noted** (`EKB-0603`, the module carries what code queries, as jOOQ's
+  does): a generated column's formula (the column is plain; its record leaves it out of an
+  insert), a column's collation and MySQL character set, `DEFERRABLE`, `NULLS NOT DISTINCT`,
+  `UNIQUE ... INCLUDE`, `MATCH FULL`, `EXCLUDE`, partitioning (a PostgreSQL partition is a table
+  of its own), inheritance, `UNLOGGED`, MySQL/MariaDB table options, SQLite's `STRICT` and
+  `WITHOUT ROWID`. PostgreSQL storage settings and replica identity are noted, not written: the
+  framework has no use for them (`EKB-0602`). **Nothing else is dropped silently**: what no
   module can declare (routines, triggers, composite types, extensions, invisible columns,
   unenforced checks, row level security, policies, rules, collations...) gets one note per
   kind.

@@ -1,11 +1,13 @@
 """Writing the module: one ``Table`` per table, with what makes ``create_all`` build it again.
 
 A generated table carries its columns and types, ``NOT NULL``, the primary key, unique
-constraints, foreign keys, indexes, checks, server defaults, identity and computed columns,
-and comments - what jOOQ generates as ``Keys``, ``Indexes`` and ``defaultValue(...)``. So
-``metadata.create_all`` on an empty database, in a test, builds what the migrations built.
-Ekbatan itself uses none of it at run time; it is there so the module does not misdescribe the
-database.
+constraints, foreign keys, indexes, checks, server defaults, identity and comments - what jOOQ
+generates as ``Keys``, ``Indexes`` and ``defaultValue(...)``. What jOOQ's generated code does
+not carry is not written either: partitions, inheritance, a table's options, a column's
+collation, a generated column's formula, ``DEFERRABLE``, ``EXCLUDE``. So
+``metadata.create_all`` on an empty database, in a test, builds the tables the migrations
+built, without those. Ekbatan itself uses none of it at run time; it is there so the module
+does not misdescribe the database.
 
 Views go in their own ``view_metadata``: they can be queried like tables, but ``create_all``
 must not create a *table* by a view's name.
@@ -26,7 +28,6 @@ from typing import Any
 from sqlalchemy import (
     CheckConstraint,
     Column,
-    Computed,
     ForeignKeyConstraint,
     Index,
     UniqueConstraint,
@@ -61,7 +62,9 @@ log = logging.getLogger("io.ekbatan.schemagen")
 #: catalog says them with 6, each record a ``dict`` subclass with ``column_<name>()`` methods
 #: instead of a ``TypedDict`` with 7 - so a module written by an older schemagen fails on import
 #: instead of quietly lacking what the code beside it expects. A module from before the number
-#: has none.
+#: has none. What a module stops carrying - the storage settings (``EKB-0602``), partitions and
+#: the rest of what jOOQ's generated code does not carry (``EKB-0603``) - raises nothing: the
+#: code beside it expects nothing new.
 SCHEMA_FORMAT = 7
 
 #: The module's own constants, in capitals as a table's are: a table that would take one of
@@ -163,19 +166,6 @@ class _Writer:
             from sqlalchemy.dialects import postgresql
 
             column.type = postgresql.ARRAY(column.type.item_type, dimensions=dimensions)
-        sqlite_table = self.reflected.sqlite_tables.get((relation.schema, table))
-        collation = sqlite_table.collations.get(column.name) if sqlite_table else None
-        if collation is not None:
-            # SQLite's reflection does not read a column's COLLATE; its table's text says it.
-            if isinstance(column.type, sqltypes.String) and not column.type.collation:
-                column.type = column.type.copy()
-                column.type.collation = collation
-            elif not isinstance(column.type, sqltypes.String):
-                self.notes.append(
-                    f"{relation.key}.{column.name} is {column.type} COLLATE {collation}: a "
-                    "collation on a column that is not text, which SQLAlchemy cannot declare; "
-                    "create_all builds it without"
-                )
         raw = self.reflected.raw_types.get(key)
         is_json = key in self.reflected.json_columns
         extra = ["JSON"] if is_json else []
@@ -391,8 +381,8 @@ class _Writer:
                 and not _sqlite_named(raw)
             ):
                 # A type name SQLite keeps but SQLAlchemy reads only by its affinity - `ANY`,
-                # `UNSIGNED BIG INT`, none at all: written as SQLite spells it, as a STRICT
-                # table requires and as `create_all` builds the same column.
+                # `UNSIGNED BIG INT`, none at all: written as SQLite spells it, so
+                # `create_all` builds the same column.
                 emitted = None
             if emitted is None and (raw or (raw == "" and self.reflected.dialect_name == "sqlite")):
                 # A type SQLAlchemy has no class for: written as the database spells it, so
@@ -560,19 +550,6 @@ class _Writer:
         column_type = self.column_type(relation, column)
         positional = [q(column.name), column_type]
         keywords: list[str] = []
-        sqlite_table = self.reflected.sqlite_tables.get((relation.schema, relation.table.name))
-        if sqlite_table is not None and column.name in sqlite_table.generated:
-            # SQLite's own text of the column: SQLAlchemy's reading runs one generated column
-            # into the next.
-            expression, stored = sqlite_table.generated[column.name]
-            column.computed = Computed(expression, persisted=stored)
-        if column.computed is not None:
-            persisted = column.computed.persisted
-            positional.append(
-                f"sqlalchemy.Computed({q(str(column.computed.sqltext))}"
-                + (f", persisted={persisted!r}" if persisted is not None else "")
-                + ")"
-            )
         if column.identity is not None:
             identity = column.identity
             args = ["always=True"] if identity.always else []
@@ -769,14 +746,11 @@ class _Writer:
         if pk_columns and not single_pk:
             name = f", name={q(str(pk.name))}" if self._custom_pk_name(relation) else ""
             keys = ", ".join(q(c) for c in pk_columns)
-            later = self._deferrable(relation, str(pk.name))
-            lines.append(f"    sqlalchemy.PrimaryKeyConstraint({keys}{name}{later}),")
+            lines.append(f"    sqlalchemy.PrimaryKeyConstraint({keys}{name}),")
         for constraint in sorted(table.constraints, key=_by_name):
             line = self.constraint(relation, constraint, generated)
             if line is not None:
                 lines.append(f"    {line},")
-        for exclusion in self.reflected.exclusions.get((relation.schema, table.name), []):
-            lines.append(f"    {self.exclusion(relation, exclusion)},")
         for name, check in self.reflected.column_checks.get((relation.schema, table.name), []):
             # MariaDB names a column's own check after the column.
             lines.append(f"    sqlalchemy.CheckConstraint({q(check)}, name={q(name)}),")
@@ -803,7 +777,6 @@ class _Writer:
         if relation.schema is not None:
             lines.append(f"    schema={q(relation.schema)},")
         lines.append(")")
-        lines += self.partitions(relation)
         self.records[relation.key] = (
             self.record_of(relation),
             [
@@ -820,132 +793,13 @@ class _Writer:
         )
         return ["\n".join(lines)]
 
-    def partitions(self, relation: Relation) -> list[str]:
-        """``create_all`` creating a partitioned table's partitions after it, as PostgreSQL
-        prints them - SQLAlchemy has no partition of its own to declare."""
-        mysql_table = self.reflected.mysql_tables.get((relation.schema, relation.table.name))
-        if (
-            mysql_table is not None
-            and mysql_table.partitioning is not None
-            and not relation.is_view
-        ):
-            # MySQL and MariaDB partition a table by `ALTER TABLE ... PARTITION BY ...` as well
-            # as by its CREATE: the clause as the server prints it, applied right after.
-            clause = mysql_table.partitioning
-            escaped = q(f"ALTER TABLE %(fullname)s {clause.replace('%', '%%')}")
-            self.notes.append(
-                f"{relation.key} is partitioned: SQLAlchemy cannot declare its partitions, so "
-                "create_all partitions it right after creating it (ALTER TABLE ... "
-                f"{clause.split(chr(10))[0]} ...)"
-            )
-            return [
-                f'sqlalchemy.event.listen({self.name_of(relation)}, "after_create", '
-                f"sqlalchemy.DDL({escaped}))"
-            ]
-        children: list[tuple[str, Any]] = []
-
-        def collect(parent: str) -> None:
-            for (schema, name), kind in sorted(
-                self.reflected.relation_kinds.items(), key=lambda kv: kv[0][1]
-            ):
-                if schema == relation.schema and kind.partition_of == parent:
-                    children.append((name, kind))
-                    collect(name)
-
-        collect(relation.table.name)
-        if not children:
-            return []
-
-        def quote(name: str) -> str:
-            return '"' + name.replace('"', '""') + '"'
-
-        def qualified(name: str) -> str:
-            return (
-                quote(name)
-                if relation.schema is None
-                else f"{quote(relation.schema)}.{quote(name)}"
-            )
-
-        constant = self.name_of(relation)
-        lines = []
-        for name, kind in children:
-            parent = qualified(str(kind.partition_of))
-            ddl = f"CREATE TABLE {qualified(name)} PARTITION OF {parent} {kind.partition_bound}"
-            if kind.partition_by is not None:
-                ddl += f" PARTITION BY {kind.partition_by}"
-            # DDL() formats its text with % (`%(table)s`): a % of the SQL's own is said twice.
-            escaped = q(ddl.replace("%", "%%"))
-            lines.append(
-                f'sqlalchemy.event.listen({constant}, "after_create", sqlalchemy.DDL({escaped}))'
-            )
-        self.notes.append(
-            f"{relation.key} is partitioned ({', '.join(n for n, _ in children)}): the "
-            "partitions are not written as tables - query them through it - and create_all "
-            "creates them after it, with the indexes and keys they take from it"
-        )
-        return lines
-
     def table_options(self, relation: Relation) -> list[str]:
-        """What the table says about itself beyond its columns and keys, as ``Table`` keywords."""
-        options: list[str] = []
-        kind = self.reflected.relation_kinds.get((relation.schema, relation.table.name))
-        if kind is not None and not relation.is_view:
-            if kind.partition_by is not None:
-                options.append(f"postgresql_partition_by={q(kind.partition_by)}")
-            if kind.inherits:
-                parents = [q(p) for p in kind.inherits]
-                options.append(
-                    f"postgresql_inherits={parents[0]}"
-                    if len(parents) == 1
-                    else f"postgresql_inherits=({', '.join(parents)},)"
-                )
-            if kind.unlogged:
-                options.append('prefixes=["UNLOGGED"]')
-        dialect = self.reflected.dialect_name
-        if dialect in ("mysql", "mariadb") and not relation.is_view:
-            # ENGINE, DEFAULT CHARSET, COLLATE, ROW_FORMAT...: a table's character set is its
-            # columns' unless they say their own, so without it a latin1 table's text would be
-            # built utf8mb4. The comment is written as `comment=`; AUTO_INCREMENT's counter is
-            # data, not schema. Partitioning is applied after the table is created (see
-            # `partitions`): reflection reads it in pieces, and SQLAlchemy writes them wrong.
-            read: set[str] = set()
-            for option, value in sorted(relation.table.dialect_kwargs.items()):
-                name = option.removeprefix(f"{dialect}_")
-                read.add(name.replace(" ", "_").lower())
-                if value is None or name in ("comment", "auto_increment") or "partition" in name:
-                    continue
-                if (
-                    name == "checksum"
-                    and str(relation.table.dialect_kwargs.get(f"{dialect}_engine")).upper()
-                    == "ARIA"
-                ):
-                    continue  # Aria's PAGE_CHECKSUM, which reflection reads as CHECKSUM
-                if not option.startswith(f"{dialect}_"):
-                    continue
-                options.append(f"{dialect}_{name.replace(' ', '_')}={lit(str(value))}")
-            text_of = self.reflected.mysql_tables.get((relation.schema, relation.table.name))
-            if text_of is not None:
-                # What the table's text says that reflection does not read - STATS_PERSISTENT,
-                # STATS_AUTO_RECALC, PAGE_CHECKSUM... - written as the server prints it.
-                for option, value in text_of.options:
-                    name = option.replace(" ", "_").lower()
-                    if name in read or name in ("comment", "auto_increment"):
-                        continue
-                    options.append(f"{dialect}_{name}={lit(value)}")
-                if text_of.unread:
-                    self.notes.append(
-                        f"{relation.key}: table options schemagen cannot read, not written - "
-                        f"create_all builds the table without them: {text_of.unread}"
-                    )
+        """What the table says about itself beyond its columns and keys, as ``Table`` keywords:
+        SQLite's ``AUTOINCREMENT``, which keeps a key from being used twice."""
         found = self.reflected.sqlite_tables.get((relation.schema, relation.table.name))
-        if found is not None:
-            if found.autoincrement:
-                options.append("sqlite_autoincrement=True")
-            if found.without_rowid:
-                options.append("sqlite_with_rowid=False")
-            if found.strict:
-                options.append("sqlite_strict=True")
-        return options
+        if found is not None and found.autoincrement:
+            return ["sqlite_autoincrement=True"]
+        return []
 
     def record_of(self, relation: Relation) -> str:
         return record_name(_base_name(relation))
@@ -972,20 +826,11 @@ class _Writer:
         return not (isinstance(sql, str) and sql.strip().upper() == "NULL")
 
     def _custom_pk_name(self, relation: Relation) -> bool:
-        """Whether the key must be written apart: named other than by default, or DEFERRABLE."""
+        """Whether the key must be written apart: named other than by default."""
         pk = relation.table.primary_key
         if pk is None or not pk.name:
             return False
-        if self._deferrable(relation, str(pk.name)):
-            return True
         return pk.name not in (f"{relation.table.name}_pkey", "PRIMARY")
-
-    def _deferrable(self, relation: Relation, name: str) -> str:
-        """``, deferrable=True, initially="DEFERRED"`` for a DEFERRABLE key, else nothing."""
-        found = self.reflected.deferrable.get((relation.schema, relation.table.name, name))
-        if found is None:
-            return ""
-        return ", deferrable=True" + (', initially="DEFERRED"' if found[1] else "")
 
     def constraint(self, relation: Relation, constraint: Any, generated: set[str]) -> str | None:
         name = constraint.name
@@ -1001,13 +846,7 @@ class _Writer:
         named = f", name={q(name)}" if isinstance(name, str) else ""
         if isinstance(constraint, UniqueConstraint) and constraint.columns:
             keys = ", ".join(q(c.name) for c in constraint.columns)
-            options = "".join(
-                f", {option}={lit(value)}"
-                for option, value in sorted(constraint.dialect_kwargs.items())
-                if value not in (None, False, [], {}, ())
-            )
-            later = self._deferrable(relation, str(constraint.name))
-            return f"sqlalchemy.UniqueConstraint({keys}{named}{later}{options})"
+            return f"sqlalchemy.UniqueConstraint({keys}{named})"
         if isinstance(constraint, CheckConstraint):
             return f"sqlalchemy.CheckConstraint({q(str(constraint.sqltext))}{named})"
         if isinstance(constraint, ForeignKeyConstraint):
@@ -1031,21 +870,15 @@ class _Writer:
                         f"generated; left out"
                     )
                 return None
-            said = {
-                option: getattr(constraint, option)
-                for option in ("ondelete", "onupdate", "deferrable", "initially", "match")
-            }
+            said = {option: getattr(constraint, option) for option in ("ondelete", "onupdate")}
             if sqlite_table is not None:
-                # SQLite's reflection misses a column's own REFERENCES actions and a DEFERRABLE
-                # on a line of its own: the actions are PRAGMA foreign_key_list's, DEFERRABLE
-                # the table's text.
+                # SQLite's reflection misses a column's own REFERENCES actions: they are
+                # PRAGMA foreign_key_list's.
                 columns = tuple(constraint.column_keys)
                 text_of = next((k for k in sqlite_table.foreign_keys if k.columns == columns), None)
                 if text_of is not None:
                     said["ondelete"] = text_of.ondelete
                     said["onupdate"] = text_of.onupdate
-                    said["deferrable"] = True if text_of.deferrable else None
-                    said["initially"] = "DEFERRED" if text_of.initially_deferred else None
             options = "".join(
                 f", {option}={lit(value)}" for option, value in said.items() if value is not None
             )
@@ -1131,24 +964,6 @@ class _Writer:
         if schema is not None:
             args.append(f"schema={q(schema)}")
         return Emitted(f"postgresql.DOMAIN({', '.join(args)})")
-
-    def exclusion(self, relation: Relation, exclusion: Any) -> str:
-        """A PostgreSQL ``EXCLUDE`` constraint, as ``postgresql.ExcludeConstraint``."""
-        self.modules.add("postgresql")
-        columns = {c.name for c in relation.table.columns}
-        elements = []
-        for expression, operator in exclusion.elements:
-            name = _identifier(expression)
-            element = q(name) if name in columns else f"sqlalchemy.literal_column({q(expression)})"
-            elements.append(f"({element}, {q(operator)})")
-        options = [f"name={q(exclusion.name)}", f"using={q(exclusion.using)}"]
-        if exclusion.where is not None:
-            options.append(f"where=sqlalchemy.text({q(exclusion.where)})")
-        if exclusion.deferrable:
-            options.append("deferrable=True")
-            if exclusion.initially_deferred:
-                options.append('initially="DEFERRED"')
-        return f"postgresql.ExcludeConstraint({', '.join(elements + options)})"
 
     def index(
         self,
@@ -1378,14 +1193,6 @@ def sequence_options(
     return found
 
 
-def _identifier(text_: str) -> str | None:
-    """The name a piece of SQL is, when it is no more than a name."""
-    found = re.fullmatch(r'"((?:[^"]|"")+)"|([A-Za-z_][A-Za-z0-9_$]*)', text_.strip())
-    if found is None:
-        return None
-    return found.group(1).replace('""', '"') if found.group(1) is not None else found.group(2)
-
-
 def _sqlite_named(raw: str) -> bool:
     """Whether SQLAlchemy reads a SQLite type by its name, not only by its affinity."""
     from sqlalchemy.dialects.sqlite.base import ischema_names
@@ -1431,7 +1238,7 @@ _UNWRITTEN = {
     ),
     "extension": "create_all does not create one - run CREATE EXTENSION before it",
     "collation": (
-        "a column using one is written COLLATE it, and create_all fails until it exists - "
+        "a domain using one is written COLLATE it, and create_all fails until it exists - "
         "create it first (CREATE COLLATION ...), or run the migrations"
     ),
     "table with row level security": (
@@ -1557,22 +1364,7 @@ def render_module(
         return f"{text}\n\n\n{written}"
 
     body = [with_record(r, t) for r, t in tables]
-    # Inheritance is not a foreign key, so create_all would not know to make the parent first.
     dependencies = []
-    for relation in reflected.tables:
-        kind = reflected.relation_kinds.get((relation.schema, relation.table.name))
-        for parent in kind.inherits if kind is not None else []:
-            key = parent if relation.schema is None else f"{relation.schema}.{parent}"
-            found = next((r for r in reflected.tables if r.key == key), None)
-            if found is None:
-                writer.notes.append(
-                    f"{relation.key} inherits from {parent}, which is not generated: create_all "
-                    "cannot build it without"
-                )
-                continue
-            dependencies.append(
-                f"{writer.name_of(relation)}.add_is_dependent_on({writer.name_of(found)})"
-            )
     for relation, owner in writer.after:
         found = next((r for r in reflected.tables if r.key == owner), None)
         if found is not None and found is not relation:

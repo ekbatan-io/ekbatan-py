@@ -317,7 +317,6 @@ again by `metadata.create_all`, and a value written and read back.
 | `CHAR(n)`, `VARCHAR(n)` | `CHAR(length=n)`, `VARCHAR(length=n)` | `str` |
 | `TEXT` | `TEXT()` | `str` |
 | `TINYTEXT`, `LONGTEXT`, ... | `mysql.TINYTEXT()`, ... | `str` |
-| `VARCHAR(10) CHARACTER SET latin1` | `mysql.VARCHAR(..., charset="latin1")` | `str` |
 | `BINARY(n)`, `VARBINARY(n)` | `BINARY(length=n)`, `VARBINARY(length=n)` | `bytes` |
 | `BLOB` | `BLOB()` | `bytes` |
 | `TINYBLOB`, `LONGBLOB`, ... | `mysql.TINYBLOB()`, ... | `bytes` |
@@ -336,8 +335,8 @@ again by `metadata.create_all`, and a value written and read back.
   MySQL's `TIMESTAMP` type get a note saying how they differ from `DATETIME(6)`.
 - A uuid stored as `CHAR(36)` reads as a `str` until you say which columns hold one - see
   [a uuid stored as text](#a-uuid-stored-as-text).
-- A character set or a collation of its own makes the column MySQL's own `mysql.VARCHAR`, with
-  both written out.
+- A column's character set and collation are not written: `VARCHAR(10) CHARACTER SET latin1` is
+  `VARCHAR(length=10)`. The same goes for MariaDB.
 - A `SET` with a blank member is `mysql.SET("", "a", retrieve_as_bitwise=True)`, as SQLAlchemy
   requires. An `ENUM` or `SET` value holding a backslash is written as MySQL spells the type,
   `sql_type("enum(...)")` - SQLAlchemy's own would put the backslash into `CREATE TABLE`
@@ -361,7 +360,6 @@ again by `metadata.create_all`, and a value written and read back.
 | `UUID` | `UUID()` | `uuid.UUID` |
 | `TEXT` | `TEXT()` | `str` |
 | `TINYTEXT`, `LONGTEXT`, ... | `mysql.TINYTEXT()`, ... | `str` |
-| `VARCHAR(10) CHARACTER SET latin1` | `mysql.VARCHAR(..., charset="latin1")` | `str` |
 | `BINARY(n)`, `VARBINARY(n)` | `BINARY(length=n)`, `VARBINARY(length=n)` | `bytes` |
 | `BLOB` | `BLOB()` | `bytes` |
 | `TINYBLOB`, `LONGBLOB`, ... | `mysql.TINYBLOB()`, ... | `bytes` |
@@ -834,10 +832,11 @@ one out.
 
 ## What else is generated
 
-Enough for `metadata.create_all` to build, in a test, the database your migrations built. Ekbatan
-uses none of it at run time. Each "yes" below is tested on that database: the migrations build one
-database, `create_all` from the module builds a second, and the two are compared, views included.
-A "-" is something that database does not have, or schemagen does not write there.
+Enough for `metadata.create_all` to build, in a test, the tables your migrations built - without
+what is listed under [what is not generated](#what-is-not-generated). Ekbatan uses none of it at
+run time. Each "yes" below is tested on that database: the migrations build one database,
+`create_all` from the module builds a second, and the two are compared, views included. A "-" is
+something that database does not have, or schemagen does not write there.
 
 ### What schemagen generates
 
@@ -846,14 +845,9 @@ A "-" is something that database does not have, or schemagen does not write ther
 | columns: type, `NOT NULL`, server default | yes | yes | yes | yes |
 | comments on tables and columns | yes | yes | yes | - |
 | identity (with START, INCREMENT, MIN/MAX, CACHE, CYCLE), `SERIAL`, `AUTO_INCREMENT` on the key | yes | yes | yes | yes (`AUTOINCREMENT`) |
-| generated columns, stored and virtual | yes | yes | yes | yes |
-| column collation | yes | yes | yes | yes |
 | primary keys, unique constraints, checks - named, composite | yes | yes | yes | yes |
-| `DEFERRABLE` keys, `UNIQUE NULLS NOT DISTINCT`, `UNIQUE ... INCLUDE` | yes | - | - | - |
 | foreign keys: composite, `ON DELETE`/`ON UPDATE`, self-referencing, to a unique key | yes | yes | yes | yes |
-| foreign keys: `DEFERRABLE` | yes | - | - | yes |
-| foreign keys: `MATCH FULL`; to another schema | yes | -; yes | -; yes | - |
-| `EXCLUDE` constraints | yes | - | - | - |
+| foreign keys: to another schema | yes | yes | yes | - |
 | indexes: unique, partial, on expressions, `DESC`, `NULLS LAST`, `COLLATE`, op classes, `INCLUDE`, `USING gin/gist/brin/hash`, `WITH (...)` | yes | - | - | - |
 | indexes: unique, functional, `DESC`, prefix lengths, `FULLTEXT`, `SPATIAL` | - | yes | yes (no functional) | - |
 | indexes: unique, partial, on expressions, `DESC`, `COLLATE` | - | - | - | yes |
@@ -861,10 +855,6 @@ A "-" is something that database does not have, or schemagen does not write ther
 | `ENUM` and `SET` | - | yes | yes | - |
 | domains, with their checks, `NOT NULL` and default | yes | - | - | - |
 | sequences, with every option, as module constants | yes | - | yes | - |
-| partitioned tables and their partitions | yes | yes | yes | - |
-| inheritance, `UNLOGGED` | yes | - | - | - |
-| table options: `ENGINE`, `DEFAULT CHARSET`, `COLLATE`, `ROW_FORMAT`, `STATS_PERSISTENT`, ... | - | yes | yes | - |
-| `STRICT`, `WITHOUT ROWID` | - | - | - | yes |
 | views, in `view_metadata` (and materialized views, on PostgreSQL) | yes | yes | yes | yes |
 | other schemas, when listed in `schemas` | yes | yes | yes | - |
 
@@ -875,11 +865,6 @@ A "-" is something that database does not have, or schemagen does not write ther
 - **A sequence of its own** is a constant beside the tables, `ORDER_NUMBERS = sqlalchemy.Sequence(
   "order_numbers", start=1000, metadata=metadata)`: `select(ORDER_NUMBERS.next_value())` reads the
   next number, and `create_all` creates it before the tables.
-- **Partitions** are created by `create_all` right after their table, as PostgreSQL wrote them
-  (`CREATE TABLE ... PARTITION OF ... FOR VALUES ...`); they are not tables of their own in the
-  module - query them through the partitioned table. On MySQL and MariaDB, `create_all`
-  partitions the table right after creating it, with the partitioning clause as the server
-  prints it (`ALTER TABLE ... PARTITION BY RANGE (...) (PARTITION p0 ...)`).
 - **A domain** is written whole, `postgresql.DOMAIN("positive_int", sqlalchemy.INTEGER(), check=...)`,
   and `create_all` creates it. A domain with several checks is written with one, joined by `AND`;
   a `NOT NULL` domain's check is written without its name. A note says which.
@@ -898,11 +883,10 @@ Each of these gets a note when the database has one, naming them:
   (a column of one is written as the database spells its type; create the type first).
 - MySQL and MariaDB invisible columns, unenforced checks (`NOT ENFORCED`), index comments,
   invisible or ignored indexes, system-versioned tables, `AUTO_INCREMENT` on a column outside
-  the key: SQLAlchemy cannot declare them, so `create_all` builds the table without them. A
-  table option the server prints in a form schemagen cannot read is noted as it is.
+  the key: SQLAlchemy cannot declare them, so `create_all` builds the table without them.
 - PostgreSQL row level security and policies, rules, extended statistics, index comments, a
   table's own tablespace and publications: `create_all` builds the tables without them; a test
-  that needs one runs the migrations. A collation of your own is noted too - a column using it
+  that needs one runs the migrations. A collation of your own is noted too - a domain using it
   is written `COLLATE` it, so create the collation before `create_all`.
 - PostgreSQL storage settings - a table's storage parameters (`fillfactor`, `autovacuum_...`), a
   column's `STORAGE`, `COMPRESSION`, `STATISTICS` and options (`n_distinct`) - and a table's
@@ -914,6 +898,20 @@ Each of these gets a note when the database has one, naming them:
   table in a listed schema to a table in the connection's own database is left out too: the
   module writes the own database's tables without its name, so it has no way to name the target,
   and a key written without it would point into the listed database instead.
+
+These are not written at all, and get no note - your code queries the table the same with or
+without them:
+
+- A generated column's formula. The column is written as a plain one; its record leaves it out of
+  an insert, and the database fills it.
+- A column's collation, and on MySQL and MariaDB its character set.
+- `DEFERRABLE` keys, `UNIQUE NULLS NOT DISTINCT` and `UNIQUE ... INCLUDE` (the key is written,
+  without them), a foreign key's `MATCH FULL`, and PostgreSQL's `EXCLUDE` constraints.
+- Partitioning. A partitioned table is written as a plain table; on PostgreSQL each partition is
+  a table of its own in the module too.
+- PostgreSQL inheritance and `UNLOGGED`, the table options of MySQL and MariaDB (`ENGINE`,
+  `DEFAULT CHARSET`, `ROW_FORMAT`, `STATS_PERSISTENT`, ...), SQLite's `STRICT` and
+  `WITHOUT ROWID`.
 
 A few things are built a little differently on purpose, each with a note: a timestamp forced to
 `timestamp_column()` (see [time columns](#time-columns)) and, on MySQL, its

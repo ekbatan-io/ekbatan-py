@@ -1642,3 +1642,21 @@ since 2026-11-01: a release is taken only once it is 14 days old. The run is in
 | **`BIT(n)` still generates `Any`**, though on SQLAlchemy 2.1 both drivers read SQLAlchemy's `BitString`, a `str` | the declared range still allows 2.0, where asyncpg reads its own `BitString`, which is no `str` | generate `str` and require SQLAlchemy 2.1 |
 | **The type tests expect 2.1's `BitString`** and import it, so the suite needs SQLAlchemy 2.1 | the suite tests what the lock pins | expect any `str` subclass |
 | **The scheduler port's two worker-and-hunter tests start the hunter only once the worker runs every execution** (`test_sharing_an_exhausted_pool_loses_the_heartbeat`, and the clock-skew pair) | started together, the hunter could pick one itself; it then heartbeated it through its own engine, so that execution was never dead and never taken over - "2 == 3" on GitHub's runners, failing the scheduler's workflow three times in four on MariaDB after this update and now and then on MySQL before it. Shown by starting the hunter first: every run failed that way. The shared-pool test's bodies now also hold their connections past its 20-second limit, which a body letting go after 10 made meaningless | wait longer, which the cause does not care about |
+
+## schema.py carries what Java's carries (EKB-0603-)
+
+The brief (the user, 2026-12-07): "be similar to java. remove everything else", then "i don't
+want you to do it as precisely as java, just work via the easy way ( the removal way )". jOOQ
+3.21.9 - the Java examples' generator, default settings - was run on the same databases as
+schemagen to see what it carries. The removals are row R20 of
+[SCHEMAGEN-COMPLETENESS-LEDGER.md](SCHEMAGEN-COMPLETENESS-LEDGER.md).
+
+| decision | why | the other way |
+| --- | --- | --- |
+| **A PostgreSQL partition is written as a table of its own** | skipping it needed the partitioning read from the catalog, which is what went; jOOQ writes each partition as a table too | keep reading `relispartition` to leave the partitions out |
+| **A MySQL/MariaDB column's character set goes with its collation** | in MySQL the two are one setting; with the collation gone, MariaDB printed the character set only because of it; jOOQ carries neither | keep writing `charset=` alone |
+| **An index's details stay**: `WHERE`, `INCLUDE`, `USING`, op classes, `NULLS` order, expression indexes, and a unique index's `NULLS NOT DISTINCT` | the user asked for the removal way, not jOOQ's exact shape, and was told before the work that indexes stay; jOOQ writes indexes, only fewer details of them | write an index as jOOQ does: name, columns, `DESC`, unique |
+| **A domain's collation stays** | domains stay whole, as told before the work; jOOQ keeps a domain's checks, default and `NOT NULL`, and drops only its collation | drop the domain's collation with the columns' |
+| **An identity's options stay** (START, INCREMENT, ...) | identity stays, as told before the work; jOOQ keeps only that the column is one | write the identity without its options |
+| **What is removed gets no note** | none of it changes a query or a record; a note would need the reading code kept, which is most of what was removed | note each, as the storage settings are |
+| **`SCHEMA_FORMAT` stays 7** | as in `EKB-0602`: it is raised when the code beside a module expects something an older module lacks; this change gives that code nothing new to expect, and raising it would make every module fail until regenerated | raise it to 8 |

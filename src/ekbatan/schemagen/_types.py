@@ -14,9 +14,9 @@ Every SQLAlchemy name is written through its module - ``sqlalchemy.TEXT()``, nev
 ``text`` is ``TEXT``, and a bare ``TEXT`` imported from ``sqlalchemy`` would be replaced by it.
 
 What reflection reports but nobody declared is dropped: MariaDB's display widths
-(``BIGINT(20)``), the ``precision=53`` PostgreSQL puts on every double. What a column holds is
-kept: length, precision, scale, ``unsigned``, fractional seconds, collation, enum values, an
-array's item type.
+(``BIGINT(20)``), the ``precision=53`` PostgreSQL puts on every double, a column's character
+set and collation. What a column holds is kept: length, precision, scale, ``unsigned``,
+fractional seconds, enum values, an array's item type.
 
 A type SQLAlchemy cannot read at all (PostgreSQL ``xml``, MariaDB ``INET6``, pgvector's
 ``vector(3)``) is written as the database spells it, ``sql_type("xml")``: ``create_all`` builds
@@ -252,25 +252,10 @@ def _mysql_value(value: str, dialect: str | None) -> str:
 
 def _string(t: sqltypes.String) -> Emitted | None:
     from sqlalchemy.dialects import mysql
-    from sqlalchemy.dialects.mysql import types as mysql_types
 
-    collation = t.collation
-    if isinstance(t, mysql_types._StringType):
-        # A character set or `BINARY`/`NATIONAL` is MySQL's alone; the generic types cannot say it.
-        mysql_only = _kw(
-            charset=t.charset,
-            national=t.national,
-            binary=t.binary,
-            ascii=t.ascii,
-            unicode=t.unicode,
-        )
-        name = type(t).__name__
-        if isinstance(t, (mysql.TINYTEXT, mysql.MEDIUMTEXT, mysql.LONGTEXT)) or mysql_only:
-            length = (
-                _kw(length=t.length) if name in ("CHAR", "VARCHAR", "NCHAR", "NVARCHAR") else ""
-            )
-            args = ", ".join(x for x in (length, mysql_only, _kw(collation=collation)) if x)
-            return _of("mysql", name, args)
+    # A column's character set and collation are not written: the type alone.
+    if isinstance(t, (mysql.TINYTEXT, mysql.MEDIUMTEXT, mysql.LONGTEXT)):
+        return _of("mysql", type(t).__name__)  # sizes of text MySQL alone has
     if type(t).__module__.startswith("sqlalchemy.dialects.") and type(t).__name__ not in (
         "CHAR",
         "VARCHAR",
@@ -280,11 +265,11 @@ def _string(t: sqltypes.String) -> Emitted | None:
     ):
         return _as_reflected(t)  # CITEXT and the like: the dialect's own
     if isinstance(t, sqltypes.Text):
-        return _sa("TEXT", _kw(collation=collation))
+        return _sa("TEXT")
     name = type(t).__name__.upper()
     if name not in ("CHAR", "VARCHAR", "NCHAR", "NVARCHAR"):
         name = "VARCHAR"
-    return _sa(name, _kw(length=t.length, collation=collation))
+    return _sa(name, _kw(length=t.length))
 
 
 def _as_reflected(t: TypeEngine[Any]) -> Emitted | None:

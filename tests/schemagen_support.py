@@ -310,12 +310,14 @@ def describe_database(url: str, schemas: tuple[str, ...] = ()) -> list[str]:
 
     Two databases built differently - one by the migrations, one by ``create_all`` from the
     generated module - describe themselves line for line the same when the module lost nothing.
-    PostgreSQL: relations and their kind, persistence, partitioning and inheritance; columns with
-    their type, NOT NULL, default, identity, generation, collation, dimensions and comment; a
-    table's and a column's storage settings, each on a line of its own; every constraint and
-    index as the server prints it; sequences, domains, enums. MySQL and MariaDB:
-    ``SHOW CREATE TABLE`` (keys sorted - their order is the order they were made in) and
-    sequences. SQLite: its ``PRAGMA``s, each index's text, and the table's own options.
+    What the module does not carry at all - partitions, inheritance, ``UNLOGGED``, a table's
+    options, a column's character set and collation - is left out. PostgreSQL: relations and
+    their comment and row level security; columns with their type, NOT NULL, default, identity,
+    generation, dimensions and comment; a table's and a column's storage settings, each on a line
+    of its own; every constraint and index as the server prints it; sequences, domains, enums.
+    MySQL and MariaDB: ``SHOW CREATE TABLE`` (keys sorted - their order is the order they were
+    made in; of the table's options, its comment alone) and sequences. SQLite: its ``PRAGMA``s,
+    each index's text, ``AUTOINCREMENT`` and each foreign key's name.
     """
     db = create_engine(url)
     try:
@@ -341,37 +343,32 @@ def _describe_postgres(connection: Any, schemas: tuple[str, ...]) -> list[str]:
 
     out: list[str] = []
     for row in rows(
-        "SELECT n.nspname, c.relname, c.relkind, c.relpersistence, pg_get_partkeydef(c.oid), "
-        "pg_get_expr(c.relpartbound, c.oid), obj_description(c.oid, 'pg_class'), "
-        "(SELECT string_agg(p.relname, ',' ORDER BY p.relname) FROM pg_inherits i "
-        " JOIN pg_class p ON p.oid = i.inhparent WHERE i.inhrelid = c.oid), "
+        "SELECT n.nspname, c.relname, obj_description(c.oid, 'pg_class'), "
         "c.relrowsecurity, c.relforcerowsecurity, c.reloptions, c.relreplident "
         "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
         "WHERE n.nspname IN :s AND c.relkind IN ('r', 'p', 'f')"
     ):
         # A table's storage settings on a line of their own: the module does not carry them, so
         # a test that sets one lets that line, and only that line, differ.
-        out.append(f"relation {tuple(row[:10])}")
-        out.append(f"relation storage {(row[0], row[1], row[10], row[11])}")
+        out.append(f"relation {tuple(row[:5])}")
+        out.append(f"relation storage {(row[0], row[1], row[5], row[6])}")
     for row in rows(
         "SELECT n.nspname, c.relname, a.attnum, a.attname, format_type(a.atttypid, a.atttypmod), "
         "a.attnotnull, pg_get_expr(d.adbin, d.adrelid), a.attidentity, a.attgenerated, "
-        "co.collname, a.attndims, col_description(c.oid, a.attnum), a.attstorage, "
+        "a.attndims, col_description(c.oid, a.attnum), a.attstorage, "
         "a.attcompression::text, COALESCE(a.attstattarget::int, -1), a.attoptions "
         "FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
         "JOIN pg_namespace n ON n.oid = c.relnamespace "
         "LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum "
-        "LEFT JOIN pg_collation co ON co.oid = a.attcollation AND a.attcollation <> "
-        "(SELECT typcollation FROM pg_type WHERE oid = a.atttypid) "
         "WHERE n.nspname IN :s AND c.relkind IN ('r', 'p', 'f') "
         "AND a.attnum > 0 AND NOT a.attisdropped"
     ):
         # A column's storage settings on a line of their own, as a table's. PostgreSQL's own
         # options (`pg_attver` since 17.12, 18.7 and 19) are left out: they differ from table to
         # table, and SQL cannot change them.
-        options = [o for o in row[15] or () if not o.startswith("pg_")] or None
-        out.append(f"column {tuple(row[:12])}")
-        out.append(f"column storage {(row[0], row[1], row[3], row[12], row[13], row[14], options)}")
+        options = [o for o in row[14] or () if not o.startswith("pg_")] or None
+        out.append(f"column {tuple(row[:11])}")
+        out.append(f"column storage {(row[0], row[1], row[3], row[11], row[12], row[13], options)}")
     for row in rows(
         "SELECT n.nspname, c.relname, con.conname, pg_get_constraintdef(con.oid) "
         "FROM pg_constraint con JOIN pg_class c ON c.oid = con.conrelid "
@@ -383,7 +380,11 @@ def _describe_postgres(connection: Any, schemas: tuple[str, ...]) -> list[str]:
         "obj_description(format('%I.%I', schemaname, indexname)::regclass, 'pg_class') "
         "FROM pg_indexes WHERE schemaname IN :s"
     ):
-        out.append(f"index {tuple(row)}")
+        # `ON ONLY` is how PostgreSQL prints a partitioned table's index; the module writes the
+        # table unpartitioned.
+        schema, index, definition, comment = row
+        definition = str(definition).replace(" ON ONLY ", " ON ", 1)
+        out.append(f"index {(schema, index, definition, comment)}")
     for row in rows(
         "SELECT schemaname, tablename, policyname, permissive, roles::text, cmd, qual, "
         "with_check FROM pg_policies WHERE schemaname IN :s"
@@ -453,6 +454,14 @@ def _describe_mysql(connection: Any, name: str, schemas: tuple[str, ...]) -> lis
             # A default naming a sequence names its database, which differs between two.
             created = re.sub(r"nextval\(`[^`]+`\.", "nextval(", created)
             lines = created.splitlines()
+            if what == "TABLE":
+                # The line closing the columns holds the table's options, and the partitioning
+                # follows it: of all that the module writes the comment alone. A column's
+                # character set and collation it does not write either.
+                at = next((i for i, x in enumerate(lines) if i and x.startswith(")")), len(lines))
+                comment = re.search(r" COMMENT='(?:[^'\\]|''|\\.)*'", "\n".join(lines[at:]))
+                lines = [re.sub(r" (CHARACTER SET|COLLATE) \w+", "", x) for x in lines[:at]]
+                lines.append(")" + (comment.group(0) if comment else ""))
             keys = sorted(
                 line.rstrip(",")
                 for line in lines
@@ -483,15 +492,10 @@ def _describe_sqlite(connection: Any) -> list[str]:
         if table in _BOOKKEEPING:
             continue
         parts = sqlite_table_parts(str(sql))
-        collations = sorted(parts.collations.items())
-        out.append(f"{table}: options {parts.options}, collations {collations}")
-        # PRAGMA foreign_key_list has a key's actions but not whether it is DEFERRABLE.
-        for key in getattr(parts, "foreign_keys", ()):
-            out.append(
-                f"{table}: fk {key.columns} deferrable={key.deferrable} "
-                f"initially_deferred={key.initially_deferred} "
-                f"name={getattr(key, 'name', None)}"
-            )
+        out.append(f"{table}: autoincrement {parts.autoincrement}")
+        # PRAGMA foreign_key_list has a key's actions but not its name.
+        for key in parts.foreign_keys:
+            out.append(f"{table}: fk {key.columns} name={key.name}")
         columns = {c["name"]: c for c in inspector.get_columns(table)}
         keyed = {
             r[1] for r in connection.exec_driver_sql(f"PRAGMA table_info({quoted(table)})") if r[5]
@@ -552,11 +556,9 @@ def describe_views(
                 kinds = "('v', 'm')" if tables is None else "('r')"
                 statement = text(
                     "SELECT n.nspname, c.relname, a.attnum, a.attname, "
-                    "format_type(a.atttypid, a.atttypmod), a.attnotnull, co.collname "
+                    "format_type(a.atttypid, a.atttypmod), a.attnotnull "
                     "FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
                     "JOIN pg_namespace n ON n.oid = c.relnamespace "
-                    "LEFT JOIN pg_collation co ON co.oid = a.attcollation AND a.attcollation <> "
-                    "(SELECT typcollation FROM pg_type WHERE oid = a.atttypid) "
                     f"WHERE n.nspname IN :s AND c.relkind IN {kinds} "
                     "AND a.attnum > 0 AND NOT a.attisdropped"
                 ).bindparams(bindparam("s", expanding=True))
@@ -570,7 +572,7 @@ def describe_views(
                     for row in connection.execute(
                         text(
                             "SELECT c.TABLE_NAME, c.ORDINAL_POSITION, c.COLUMN_NAME, "
-                            "c.COLUMN_TYPE, c.IS_NULLABLE, c.COLLATION_NAME "
+                            "c.COLUMN_TYPE, c.IS_NULLABLE "
                             f"FROM information_schema.COLUMNS c WHERE c.TABLE_SCHEMA = {where}"
                             + ("" if tables is not None else f" AND {kind}")
                         )

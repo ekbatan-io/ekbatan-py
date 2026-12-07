@@ -476,10 +476,10 @@ def test_a_wrong_converter_is_refused_naming_itself(
         (postgresql.ARRAY(postgresql.TIMESTAMP()), "postgresql.ARRAY(sqlalchemy.TIMESTAMP())"),
         (postgresql.BYTEA(), "sqlalchemy.LargeBinary()"),
         (postgresql.DOUBLE_PRECISION(precision=53), "sqlalchemy.DOUBLE_PRECISION()"),
-        (
-            mysql.LONGTEXT(charset="utf8mb4", collation="utf8mb4_bin"),
-            'mysql.LONGTEXT(charset="utf8mb4", collation="utf8mb4_bin")',
-        ),
+        # A column's character set and collation are not written.
+        (mysql.LONGTEXT(charset="utf8mb4", collation="utf8mb4_bin"), "mysql.LONGTEXT()"),
+        (mysql.VARCHAR(10, charset="latin1"), "sqlalchemy.VARCHAR(length=10)"),
+        (VARCHAR(20, collation="C"), "sqlalchemy.VARCHAR(length=20)"),
         (mysql.YEAR(display_width=4), "mysql.YEAR()"),
         (postgresql.INET(), "postgresql.INET()"),
     ],

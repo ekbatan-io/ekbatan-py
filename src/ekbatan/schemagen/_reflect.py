@@ -60,19 +60,6 @@ IndexKey = tuple[str | None, str, str]
 
 
 @dataclass(frozen=True)
-class Exclusion:
-    """A PostgreSQL ``EXCLUDE`` constraint, which reflection does not read (it sees its index)."""
-
-    name: str
-    using: str
-    #: Each element as PostgreSQL writes it, with its operator: ``("r", "&&")``.
-    elements: list[tuple[str, str]]
-    where: str | None
-    deferrable: bool
-    initially_deferred: bool
-
-
-@dataclass(frozen=True)
 class Domain:
     """A PostgreSQL domain, all of it - reflection keeps one check and drops the base type's
     length, so ``varchar(10)`` would come back ``varchar``."""
@@ -106,22 +93,6 @@ class SequenceSpec:
 
 
 @dataclass(frozen=True)
-class RelationKind:
-    """What PostgreSQL says a table is beyond its columns."""
-
-    #: ``r`` a table, ``p`` a partitioned one, ``m`` a materialized view, ...
-    kind: str
-    unlogged: bool
-    #: ``RANGE (logdate)`` for a partitioned table.
-    partition_by: str | None
-    #: The table this one is a partition of, and its bounds: ``FOR VALUES FROM (...) TO (...)``.
-    partition_of: str | None
-    partition_bound: str | None
-    #: The tables it inherits from, by name.
-    inherits: list[str]
-
-
-@dataclass(frozen=True)
 class IndexSpec:
     """An index reflection does not hand back at all - SQLite's on an expression - read from
     the database's own text of it."""
@@ -131,20 +102,6 @@ class IndexSpec:
     #: Each key element as the database writes it: ``lower(name)``, ``a DESC``.
     elements: list[str]
     where: str | None
-
-
-@dataclass(frozen=True)
-class MysqlTable:
-    """What MySQL's and MariaDB's text of a table says that reflection does not read."""
-
-    #: The whole partitioning clause, ``PARTITION BY RANGE (...) (PARTITION p0 ...)``, as the
-    #: server prints it; ``None`` for a table that is not partitioned. Reflection reads it in
-    #: pieces, and misreads a ``LIST`` partition's values (``IN (1,2)`` comes back ``IN (12)``).
-    partitioning: str | None
-    #: The table options - ``STATS_PERSISTENT=0`` - as ``(NAME, value)``, the value as printed.
-    options: tuple[tuple[str, str], ...]
-    #: What of the options line could not be read as ``NAME=value``.
-    unread: str
 
 
 @dataclass
@@ -185,10 +142,6 @@ class Reflected:
     #: Each index's key elements as the database writes them - ``a DESC NULLS LAST``,
     #: ``lower(name) COLLATE "C"`` - for the indexes reflection reads with something missing.
     index_elements: dict[IndexKey, list[str]] = field(default_factory=dict)
-    #: PostgreSQL's DEFERRABLE primary and unique keys: (deferrable, initially deferred).
-    deferrable: dict[IndexKey, tuple[bool, bool]] = field(default_factory=dict)
-    #: PostgreSQL's EXCLUDE constraints, by (schema, table).
-    exclusions: dict[tuple[str | None, str], list[Exclusion]] = field(default_factory=dict)
     #: PostgreSQL's domains, by (schema, name).
     domains: dict[tuple[str, str], Domain] = field(default_factory=dict)
     #: A domain-typed column's own NOT NULL and default, which reflection merges with the
@@ -196,8 +149,6 @@ class Reflected:
     own_column: dict[ColumnKey, tuple[bool, str | None]] = field(default_factory=dict)
     #: The dimensions an array column was declared with, where more than one.
     array_dimensions: dict[ColumnKey, int] = field(default_factory=dict)
-    #: What PostgreSQL says each table is, by (schema, table).
-    relation_kinds: dict[tuple[str | None, str], RelationKind] = field(default_factory=dict)
     #: Every sequence, by (schema, name).
     sequences: dict[tuple[str | None, str], SequenceSpec] = field(default_factory=dict)
     #: A PostgreSQL column whose default draws on a sequence: the sequence's (schema, name) -
@@ -208,9 +159,6 @@ class Reflected:
     #: The sequences such a default draws on in a schema not read, by (schema, name): declared
     #: on the column with their options, as they are not module constants.
     drawn_sequences: dict[tuple[str | None, str], SequenceSpec] = field(default_factory=dict)
-    #: MySQL's and MariaDB's ``SHOW CREATE TABLE``, read for what reflection misses, by
-    #: (schema, table).
-    mysql_tables: dict[tuple[str | None, str], MysqlTable] = field(default_factory=dict)
     #: Indexes reflection skips (SQLite's on expressions), by (schema, table).
     extra_indexes: dict[tuple[str | None, str], list[IndexSpec]] = field(default_factory=dict)
     #: What the database holds that no module can say, by kind - "function", "trigger" - each
@@ -251,19 +199,12 @@ def reflect(engine: Engine, config: SchemagenConfig) -> Reflected:
             warnings.filterwarnings("ignore", "Skipped unsupported reflection", SAWarning)
             metadata.reflect(bind=engine, schema=schema, views=config.views, resolve_fks=False)
         view_names = set(inspector.get_view_names(schema=schema)) if config.views else set()
-        partitions: set[str] = set()
         if engine.dialect.name == "postgresql":
             _postgres(engine, schema, result)
             # A materialized view is queried like a view, and create_all must not build a
             # table by its name.
             if config.views:
                 view_names |= set(inspector.get_materialized_view_names(schema=schema))
-            # A partition is created by its parent's DDL (see _render), not as a table.
-            partitions = {
-                name
-                for (where, name), kind in result.relation_kinds.items()
-                if where == schema and kind.partition_of is not None
-            }
         schema_name = schema if schema is not None else default
         for table in sorted(metadata.tables.values(), key=lambda t: t.name):
             if table.schema != schema:
@@ -271,8 +212,6 @@ def reflect(engine: Engine, config: SchemagenConfig) -> Reflected:
             if eventlog_only and schema == EVENTLOG_SCHEMA and table.name not in EVENT_TABLES:
                 continue
             if table.name in BOOKKEEPING or not _included(table.name, schema_name, config):
-                continue
-            if table.name in partitions:
                 continue
             relation = Relation(table, schema, schema_name, is_view=table.name in view_names)
             if relation.is_view:
@@ -620,16 +559,13 @@ def unquote(token: str) -> str:
 class SqliteForeignKey:
     """A foreign key as SQLite's text of the table says it - what reflection misses of it.
 
-    SQLAlchemy reads a foreign key's ``ON DELETE`` and ``DEFERRABLE`` only from a table-level
-    ``FOREIGN KEY`` written on one line: a column's own ``REFERENCES ... ON DELETE CASCADE``
-    comes back with no actions, and a ``DEFERRABLE`` on a line of its own is lost. The actions
-    are ``PRAGMA foreign_key_list``'s; whether it is deferrable only the text says.
+    SQLAlchemy reads a foreign key's ``ON DELETE`` only from a table-level ``FOREIGN KEY``: a
+    column's own ``REFERENCES ... ON DELETE CASCADE`` comes back with no actions. The actions
+    are ``PRAGMA foreign_key_list``'s.
     """
 
     #: The table's own columns, in order.
     columns: tuple[str, ...]
-    deferrable: bool
-    initially_deferred: bool
     #: ``ON UPDATE`` and ``ON DELETE`` from ``PRAGMA foreign_key_list`` - ``None`` for NO ACTION.
     onupdate: str | None = None
     ondelete: str | None = None
@@ -641,31 +577,11 @@ class SqliteForeignKey:
 class SqliteTable:
     """What SQLite's reflection does not read from a table's ``CREATE TABLE`` text."""
 
-    #: Each column's ``COLLATE``, by column name.
-    collations: dict[str, str]
     #: The column declared ``INTEGER PRIMARY KEY`` - the rowid's alias, which SQLite fills.
     rowid_alias: str | None
     autoincrement: bool
-    strict: bool
-    without_rowid: bool
     #: Each foreign key, as the text says it.
     foreign_keys: tuple[SqliteForeignKey, ...] = ()
-    #: Each generated column's expression and whether it is STORED, by column name. SQLAlchemy
-    #: reads them with one pattern over the whole text, which runs a ``STORED`` column into the
-    #: ``AS (...)`` of the next one.
-    generated: dict[str, tuple[str, bool]] = field(default_factory=dict)
-
-    @property
-    def options(self) -> tuple[str, ...]:
-        return tuple(
-            name
-            for name, on in (
-                ("AUTOINCREMENT", self.autoincrement),
-                ("STRICT", self.strict),
-                ("WITHOUT ROWID", self.without_rowid),
-            )
-            if on
-        )
 
 
 _TABLE_CONSTRAINTS = frozenset({"CONSTRAINT", "PRIMARY", "UNIQUE", "CHECK", "FOREIGN"})
@@ -675,12 +591,10 @@ def sqlite_table_parts(sql: str) -> SqliteTable:
     tokens = _tokens(sql)
     body = next((t for t in tokens if t.startswith("(")), "()")
     tail = [t.upper() for t in tokens[tokens.index(body) + 1 :]] if body in tokens else []
-    collations: dict[str, str] = {}
     autoincrement = False
     primary: list[str] = []
     declared: dict[str, str] = {}
     foreign_keys: list[SqliteForeignKey] = []
-    generated: dict[str, tuple[str, bool]] = {}
     for definition in split_top_level(body[1:-1]):
         words = _tokens(definition)
         if not words:
@@ -721,17 +635,8 @@ def sqlite_table_parts(sql: str) -> SqliteTable:
             len(words),
         )
         declared[name] = " ".join(upper[1:stop])
-        if "AS" in upper[1:]:
-            at = upper.index("AS", 1)
-            if at + 1 < len(words) and words[at + 1].startswith("("):
-                generated[name] = (
-                    words[at + 1][1:-1].strip(),
-                    upper[at + 2 : at + 3] == ["STORED"],
-                )
         for i, word in enumerate(upper):
-            if word == "COLLATE" and i + 1 < len(words):
-                collations[name] = unquote(words[i + 1])
-            elif word == "AUTOINCREMENT":
+            if word == "AUTOINCREMENT":
                 autoincrement = True
             elif word == "PRIMARY" and upper[i + 1 : i + 2] == ["KEY"]:
                 order = upper[i + 2 : i + 3]
@@ -740,19 +645,11 @@ def sqlite_table_parts(sql: str) -> SqliteTable:
     alias = None
     if len(primary) == 1 and declared.get(primary[0]) == "INTEGER" and not without_rowid:
         alias = primary[0]
-    return SqliteTable(
-        collations,
-        alias,
-        autoincrement,
-        "STRICT" in tail,
-        without_rowid,
-        tuple(foreign_keys),
-        generated,
-    )
+    return SqliteTable(alias, autoincrement, tuple(foreign_keys))
 
 
 def _sqlite_foreign_key(words: list[str], upper: list[str]) -> SqliteForeignKey | None:
-    """The foreign key a column or table definition holds: its columns and DEFERRABLE."""
+    """The foreign key a column or table definition holds: its columns and name."""
     at = upper.index("REFERENCES")
     if "FOREIGN" in upper[:at]:
         group = next((w for w in words[upper.index("FOREIGN") : at] if w.startswith("(")), "")
@@ -761,29 +658,20 @@ def _sqlite_foreign_key(words: list[str], upper: list[str]) -> SqliteForeignKey 
         columns = (unquote(words[0]),)
     else:
         return None
-    clause = upper[at + 1 :]
-    deferrable = any(
-        word == "DEFERRABLE" and (i == 0 or clause[i - 1] != "NOT") for i, word in enumerate(clause)
-    )
-    deferred = any(
-        word == "INITIALLY" and clause[i + 1 : i + 2] == ["DEFERRED"]
-        for i, word in enumerate(clause)
-    )
     named = upper[:at]
     name = None
     if "CONSTRAINT" in named and named.index("CONSTRAINT") + 1 < at:
         name = unquote(words[named.index("CONSTRAINT") + 1])
-    return SqliteForeignKey(columns, deferrable, deferrable and deferred, name=name)
+    return SqliteForeignKey(columns, name=name)
 
 
 # -- PostgreSQL's catalog -------------------------------------------------------------------------
 
 
 def _postgres(engine: Engine, schema: str | None, result: Reflected) -> None:
-    """What PostgreSQL says that reflection does not read: deferrable keys, EXCLUDE
-    constraints, domains whole, a domain column's own NOT NULL and default, array dimensions,
-    partitioning, inheritance, UNLOGGED, every sequence with its options, and what no module can
-    say (functions, procedures, triggers, composite types, extensions)."""
+    """What PostgreSQL says that reflection does not read: domains whole, a domain column's
+    own NOT NULL and default, array dimensions, every sequence with its options, and what no
+    module can say (functions, procedures, triggers, composite types, extensions)."""
     own = "COALESCE(:schema, current_schema())"
     joined = (
         "FROM pg_constraint con JOIN pg_class c ON c.oid = con.conrelid "
@@ -796,24 +684,6 @@ def _postgres(engine: Engine, schema: str | None, result: Reflected) -> None:
             return list(connection.execute(text(sql), params).all())
 
         current = str(connection.execute(text("SELECT current_schema()")).scalar_one())
-
-        for table, name, deferred in rows(
-            f"SELECT c.relname, con.conname, con.condeferred {joined}"
-            "AND con.contype IN ('p', 'u') AND con.condeferrable"
-        ):
-            result.deferrable[(schema, str(table), str(name))] = (True, bool(deferred))
-
-        for table, name, definition, deferrable, deferred in rows(
-            "SELECT c.relname, con.conname, pg_get_constraintdef(con.oid), con.condeferrable, "
-            f"con.condeferred {joined}AND con.contype = 'x'"
-        ):
-            found = _exclusion(str(name), str(definition), bool(deferrable), bool(deferred))
-            if found is None:
-                result.notes.append(
-                    f"{table}: EXCLUDE constraint {name} could not be read ({definition}); left out"
-                )
-                continue
-            result.exclusions.setdefault((schema, str(table)), []).append(found)
 
         for row in rows(
             "SELECT n.nspname, t.typname, format_type(t.typbasetype, t.typtypmod), "
@@ -859,27 +729,6 @@ def _postgres(engine: Engine, schema: str | None, result: Reflected) -> None:
                 result.own_column[key] = (bool(not_null), None if default is None else str(default))
             if dimensions and int(dimensions) > 1:
                 result.array_dimensions[key] = int(dimensions)
-
-        for row in rows(
-            "SELECT c.relname, c.relkind, c.relpersistence, "
-            "CASE WHEN c.relkind = 'p' THEN pg_get_partkeydef(c.oid) END, "
-            "(SELECT p.relname FROM pg_inherits i JOIN pg_class p ON p.oid = i.inhparent "
-            " WHERE i.inhrelid = c.oid AND c.relispartition), "
-            "CASE WHEN c.relispartition THEN pg_get_expr(c.relpartbound, c.oid) END, "
-            "ARRAY(SELECT p.relname FROM pg_inherits i JOIN pg_class p ON p.oid = i.inhparent "
-            "      WHERE i.inhrelid = c.oid AND NOT c.relispartition ORDER BY i.inhseqno) "
-            "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
-            f"WHERE n.nspname = {own} AND c.relkind IN ('r', 'p', 'm', 'f')"
-        ):
-            table, kind, persistence, partition_by, parent, bound, inherits = row
-            result.relation_kinds[(schema, str(table))] = RelationKind(
-                str(kind),
-                persistence == "u",
-                None if partition_by is None else str(partition_by),
-                None if parent is None else str(parent),
-                None if bound is None else str(bound),
-                [str(i) for i in inherits or []],
-            )
 
         for row in rows(
             "SELECT s.schemaname, s.sequencename, s.data_type::text, s.start_value, "
@@ -1083,30 +932,6 @@ def _postgres_table_parts(
             note("publication", str(name))
 
 
-def _exclusion(name: str, definition: str, deferrable: bool, deferred: bool) -> Exclusion | None:
-    """``EXCLUDE USING gist (r WITH &&) WHERE ((x > 0))``, read."""
-    found = re.match(r"EXCLUDE USING (\w+) ", definition)
-    if found is None:
-        return None
-    parts = index_parts(f"x ON t {definition[found.end() :]}")
-    if parts is None:
-        return None
-    elements: list[tuple[str, str]] = []
-    for element in parts[0]:
-        expression, with_, operator = element.rpartition(" WITH ")
-        if not with_:
-            return None
-        elements.append((expression.strip(), operator.strip()))
-    tail = re.sub(r"\s*(NOT\s+)?DEFERRABLE(\s+INITIALLY\s+(DEFERRED|IMMEDIATE))?\s*$", "", parts[1])
-    where = None
-    if tail:
-        matched = re.fullmatch(r"WHERE\s+(.*)", tail, re.S)
-        if matched is None:
-            return None  # INCLUDE, WITH (...): not said by ExcludeConstraint
-        where = matched.group(1).strip()
-    return Exclusion(name, found.group(1), elements, where, deferrable, deferred)
-
-
 # -- MySQL's and MariaDB's catalog ----------------------------------------------------------------
 
 
@@ -1185,17 +1010,6 @@ def _mysql(engine: Engine, schema: str | None, result: Reflected) -> None:
                 int(cache),
                 None,
             )
-        quote = engine.dialect.identifier_preparer.quote
-        for (table,) in rows(
-            "SELECT TABLE_NAME FROM information_schema.TABLES "
-            f"WHERE TABLE_SCHEMA = {own} AND TABLE_TYPE = 'BASE TABLE'"
-        ):
-            where = "" if schema is None else f"{quote(schema)}."
-            created = connection.execute(
-                text(f"SHOW CREATE TABLE {where}{quote(str(table))}")
-            ).one()[1]
-            result.mysql_tables[(schema, str(table))] = mysql_table_parts(str(created))
-
         for name, kind in rows(
             "SELECT ROUTINE_NAME, ROUTINE_TYPE FROM information_schema.ROUTINES "
             f"WHERE ROUTINE_SCHEMA = {own}"
@@ -1212,80 +1026,28 @@ def _mysql(engine: Engine, schema: str | None, result: Reflected) -> None:
             note("event", str(name))
 
 
-_VERSIONED = re.compile(r"/\*!\d+\s*(.*?)\s*\*/", re.S)
-_OPTION = re.compile(r"([A-Z][A-Z_]*(?: [A-Z][A-Z_]*)?)\s*=\s*('(?:[^'\\]|''|\\.)*'|[^\s']+)")
-
-
-def mysql_table_parts(created: str) -> MysqlTable:
-    """``SHOW CREATE TABLE`` read for its options line and its partitioning.
-
-    The columns and keys are indented; the line that closes them starts with ``)`` and holds
-    the options; the partitioning, if any, follows it - in a versioned comment on MySQL
-    (``/*!50100 PARTITION BY ... */``), bare on MariaDB.
-    """
-    lines = created.splitlines()
-    at = next((i for i, line in enumerate(lines) if i and line.startswith(")")), len(lines))
-    options_line = lines[at][1:] if at < len(lines) else ""
-    rest = "\n".join(lines[at + 1 :]).strip()
-    partitioning = None
-    found = re.match(r"/\*!\d+\s*(.*?)\s*\*/\s*$", rest, re.S)
-    if found is not None:
-        rest = found.group(1)
-    if rest.upper().startswith("PARTITION BY"):
-        partitioning = rest
-    # An option the server prints in a versioned comment is an option all the same.
-    options_line = _VERSIONED.sub(lambda m: m.group(1), options_line)
-    options = tuple((m.group(1), m.group(2)) for m in _OPTION.finditer(options_line))
-    unread = _OPTION.sub("", options_line).strip()
-    return MysqlTable(partitioning, options, unread)
-
-
 def _mysql_view_columns(engine: Engine, schema: str | None, result: Reflected) -> None:
-    """A view's columns as the server says them. Reflection reads a MySQL view through
-    ``DESCRIBE``, and loses its columns' NOT NULL and a collation other than the database's -
-    so a view's record said ``int | None`` of a key, and its table was built at the wrong
-    collation."""
-    from sqlalchemy import types as sqltypes
-
+    """A view's columns' NOT NULL as the server says it. Reflection reads a MySQL view through
+    ``DESCRIBE``, and loses it - so a view's record said ``int | None`` of a key."""
     views = [r for r in result.views if r.schema == schema]
     if not views:
         return
     own = "COALESCE(:schema, DATABASE())"
     with engine.connect() as connection:
-        default = connection.execute(
-            text(
-                "SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA "
-                f"WHERE SCHEMA_NAME = {own}"
-            ),
-            {"schema": schema},
-        ).scalar()
-        found = {
-            (str(table), str(column)): (str(nullable), collation)
-            for table, column, nullable, collation in connection.execute(
+        not_null = {
+            (str(table), str(column))
+            for table, column in connection.execute(
                 text(
-                    "SELECT TABLE_NAME, COLUMN_NAME, IS_NULLABLE, COLLATION_NAME "
-                    f"FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = {own}"
+                    "SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS "
+                    f"WHERE TABLE_SCHEMA = {own} AND IS_NULLABLE = 'NO'"
                 ),
                 {"schema": schema},
             ).all()
         }
     for relation in views:
         for column in relation.table.columns:
-            said = found.get((relation.table.name, column.name))
-            if said is None:
-                continue
-            nullable, collation = said
-            if nullable == "NO":
+            if (relation.table.name, column.name) in not_null:
                 column.nullable = False
-            if (
-                collation is not None
-                and collation != default
-                and isinstance(column.type, sqltypes.String)
-                and not isinstance(column.type, sqltypes.Enum)
-                and not column.type.collation
-            ):
-                column.type = column.type.copy()
-                column.type.collation = str(collation)
 
 
 def _sqlite_triggers(engine: Engine, result: Reflected) -> None:
