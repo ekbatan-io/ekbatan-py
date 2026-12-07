@@ -140,7 +140,7 @@ from .sharding import (
 )
 from .testing import ActionAssert, ActionSpec, StagedWork, run_action
 
-__version__ = "0.1.2"
+__version__ = "0.2.0"
 
 __all__ = [
     "DEFAULT_RETRIES",
