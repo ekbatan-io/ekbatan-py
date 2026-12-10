@@ -278,6 +278,10 @@ failover that loses the key loses the lock with it.
 On Redis the lock is a hash at `ekbatan-lock:<key>`, with one field per holder, set to expire at
 `max_hold`. Releasing it publishes a message that wakes the next waiter at once, so nobody polls.
 
+If the connection drops after Redis took the lock but before its answer arrives, redis-py sends the
+command again (by default it does, up to 10 times). The second run sees the lock is already this
+caller's and only renews its expiry, so the release still frees the key.
+
 A Java service built on Ekbatan stores its lock the same way, so the two can share a lock on one
 Redis - see [Running beside a Java service](/reference/beside-java/#keyed-locks). Only Redis does
 this. The SQL providers lock inside one database, and a Java service never shares a database

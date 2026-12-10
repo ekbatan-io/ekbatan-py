@@ -9,11 +9,12 @@ answer when the thing being coordinated is not itself a database write.
     with provider.acquire("wallet:" + str(wallet_id), timedelta(seconds=30)) as lease:
         ...
 
-**The lock is Redisson's, byte for byte.** Java's provider is a Redisson ``RLock``, so this one
-writes what Redisson writes and runs the scripts Redisson runs (Redisson 3.39.0, the version
-Java's build pins): a hash at the key, one field ``<client id>:<thread id>`` holding the hold
-count, ``PEXPIRE`` set to ``max_hold``, and on release a ``0`` published on
-``redisson_lock__channel:{<key>}``. So a Java service and a Python service can share one lock:
+**The lock is Redisson's.** Java's provider is a Redisson ``RLock``, so this one writes what
+Redisson writes and runs Redisson's unlock script as it is (Redisson 4.8.0, the version Java's
+build pins): a hash at the key, one field ``<client id>:<thread id>`` holding the hold count,
+``PEXPIRE`` set to ``max_hold``, and on release a ``0`` published on
+``redisson_lock__channel:{<key>}``. Its lock script is Redisson's but for one branch (see
+``_LOCK``). So a Java service and a Python service can share one lock:
 either can hold it while the other tries or waits, and a release on one side wakes a waiter on
 the other. A waiter here subscribes to that channel, as Redisson does, instead of polling.
 
@@ -51,12 +52,21 @@ LOG = logging.getLogger("io.ekbatan.keyedlock.redis.RedisKeyedLockProvider")
 #: What Java's builder defaults to. The colon is added by the provider.
 DEFAULT_NAMESPACE = "ekbatan-lock"
 
-#: Redisson's `RedissonLock.tryLockInnerAsync`, verbatim. Takes the lock (or re-enters it for the
-#: same owner field) and returns nil, or returns the key's remaining TTL in milliseconds.
+#: Redisson's `RedissonLock.tryLockInnerAsync`, but for one branch. Takes the lock and returns
+#: nil, or returns the key's remaining TTL in milliseconds. Where Redisson re-enters for its own
+#: owner field by counting up, this renews that owner's lease and counts nothing. Re-entry is
+#: counted in this process (`KeyedReentrantHolder`), so Redis only meets its own owner again when
+#: the script ran twice for one acquire: redis-py sends a command again after a lost answer (by
+#: default up to 10 times), where Redisson never resends this script. Counted twice, the release
+#: would leave the key held for all of `max_hold`. The hash it writes is Redisson's; ekbatan-rs
+#: sends the same script.
 _LOCK = (
-    "if ((redis.call('exists', KEYS[1]) == 0) "
-    "or (redis.call('hexists', KEYS[1], ARGV[2]) == 1)) then "
+    "if (redis.call('exists', KEYS[1]) == 0) then "
     "redis.call('hincrby', KEYS[1], ARGV[2], 1); "
+    "redis.call('pexpire', KEYS[1], ARGV[1]); "
+    "return nil; "
+    "end; "
+    "if (redis.call('hexists', KEYS[1], ARGV[2]) == 1) then "
     "redis.call('pexpire', KEYS[1], ARGV[1]); "
     "return nil; "
     "end; "

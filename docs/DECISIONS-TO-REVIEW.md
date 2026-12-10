@@ -1660,3 +1660,21 @@ schemagen to see what it carries. The removals are row R20 of
 | **An identity's options stay** (START, INCREMENT, ...) | identity stays, as told before the work; jOOQ keeps only that the column is one | write the identity without its options |
 | **What is removed gets no note** | none of it changes a query or a record; a note would need the reading code kept, which is most of what was removed | note each, as the storage settings are |
 | **`SCHEMA_FORMAT` stays 7** | as in `EKB-0602`: it is raised when the code beside a module expects something an older module lacks; this change gives that code nothing new to expect, and raising it would make every module fail until regenerated | raise it to 8 |
+
+## The Redis lock counts a resent lock once (EKB-0605)
+
+Found while fixing the same thing in ekbatan-rs (2026-12-09). redis-py sends a command again after
+a lost answer - by default up to 10 times, on a dropped connection or a timeout - and Redisson's
+lock script counts its own owner up each time it runs. A relay between the client and Redis that
+lost one answer (the connection reset just after Redis took the lock) showed it on both providers,
+with default clients: held at 2, the release left 1, and the key stayed held for all of
+`max_hold`, with nothing logged. Java never resends that script: Redisson sends it without retries.
+
+| decision | why | the other way |
+| --- | --- | --- |
+| **The lock script renews its own owner's lease and counts nothing** | re-entry is counted in this process, so Redis only meets its own owner again when one acquire's script ran twice; the same script as ekbatan-rs's (same SHA-1) | send the lock script without retries, as Redisson does: redis-py has no per-command switch, and the failed acquire would leave the key held until `max_hold` |
+| **The unlock script stays Redisson's own, character for character** | its latch already makes a resent unlock harmless, and it is what a Java holder's release runs | - |
+| **The hash, the channel and the latch are unchanged** | they are what a Java service reads; only the lock script's text differs, which no other process sees | - |
+| **No give-back after a failed acquire** | Java has none either: Redisson 4.8.0 gives back only when replica sync fails, not after a timeout; the async provider's give-back on cancellation stays | send the unlock for the owner after any acquire that may have run, as ekbatan-rs does |
+| **The recording stays Redisson 3.39.0's** | Redisson 4.8.0, which Java pins now, sends the same two scripts (the same SHA-1s); the module docstring, which named 3.39.0 as Java's version, now names 4.8.0 | re-record under 4.8.0 |
+

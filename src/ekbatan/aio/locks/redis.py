@@ -1,7 +1,8 @@
 """A keyed lock held in Redis, for code on an event loop - on redis-py's own ``redis.asyncio``.
 
-The sync provider's lock (``ekbatan.locks.redis``), byte for byte: Redisson's hash, its two
-scripts, its unlock channel and latch, ``PEXPIRE`` set to ``max_hold``. So an async service, a
+The sync provider's lock (``ekbatan.locks.redis``), byte for byte: Redisson's hash, the same two
+scripts (Redisson's unlock, and its lock but for one branch), its unlock channel and latch,
+``PEXPIRE`` set to ``max_hold``. So an async service, a
 sync one and a Java one contend for the same lock, and a release on any of them wakes a waiter
 on the others.
 

@@ -14,7 +14,10 @@ in both runs: it only looks at what the provider wrote.
 
 from __future__ import annotations
 
+import contextlib
 import re
+import socket
+import struct
 import threading
 import time
 from datetime import timedelta
@@ -544,13 +547,13 @@ def test_a_redisson_holder_keeps_a_python_waiter_out_until_it_unlocks(
 ):
     """A Java holder, played with Redisson's own scripts and a foreign client id: Python waits
     (no WRONGTYPE), and Redisson's unlock - delete plus the `0` message - lets it in at once."""
-    from ekbatan.locks.redis import _LOCK, _UNLOCK
+    from ekbatan.locks.redis import _UNLOCK
 
     k = key(request)
     stored = f"{provider._prefix}{k}"
     channel = f"redisson_lock__channel:{{{stored}}}"
     java_owner = "00000000-0000-0000-0000-00000000java:1"
-    assert redis_client.eval(_LOCK, 1, stored, 30_000, java_owner) is None
+    assert redis_client.eval(_redisson_lock(), 1, stored, 30_000, java_owner) is None
 
     assert provider.try_acquire(k, NONE, SHORT) is None
     took: list[object] = []
@@ -572,12 +575,114 @@ def test_a_redisson_holder_keeps_a_python_waiter_out_until_it_unlocks(
     took[0].release()
 
 
+# -- a lost answer ------------------------------------------------------------------------------
+
+
+class _Relay:
+    """A TCP relay to Redis that can lose one answer: it resets the client's connection instead of
+    passing the next answer on, as a network drop just after Redis ran the command."""
+
+    def __init__(self, host: str, port: int) -> None:
+        self._target = (host, port)
+        self._listener = socket.socket()
+        self._listener.bind(("127.0.0.1", 0))
+        self._listener.listen(16)
+        self.port = self._listener.getsockname()[1]
+        self._lose_next = threading.Event()
+        self.lost = 0
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def lose_the_next_answer(self) -> None:
+        self._lose_next.set()
+
+    def close(self) -> None:
+        self._listener.close()
+
+    def _accept(self) -> None:
+        while True:
+            try:
+                client, _ = self._listener.accept()
+            except OSError:
+                return
+            server = socket.create_connection(self._target)
+            for source, sink, answers in ((client, server, False), (server, client, True)):
+                threading.Thread(
+                    target=self._pump, args=(source, sink, answers), daemon=True
+                ).start()
+
+    def _pump(self, source: socket.socket, sink: socket.socket, answers: bool) -> None:
+        try:
+            while data := source.recv(65536):
+                if answers and self._lose_next.is_set():
+                    self._lose_next.clear()
+                    self.lost += 1
+                    sink.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                    break
+                sink.sendall(data)
+        except OSError:
+            pass
+        for end in (source, sink):
+            with contextlib.suppress(OSError):
+                end.close()
+
+
+@pytest.fixture
+def relay(redis_client):
+    where = redis_client.connection_pool.connection_kwargs
+    made = _Relay(where["host"], where["port"])
+    yield made
+    made.close()
+
+
+@pytest.fixture
+def relayed_client(relay, mode, portal):
+    """A client as an app builds one - redis-py's defaults, which send a command again after a
+    lost answer - reaching Redis through the relay."""
+    if mode == "sync":
+        import redis
+
+        made = redis.Redis(host="127.0.0.1", port=relay.port, decode_responses=True)
+        yield made
+        made.close()
+        return
+    import redis.asyncio
+
+    made_async = redis.asyncio.Redis(host="127.0.0.1", port=relay.port, decode_responses=True)
+    try:
+        yield made_async
+    finally:
+        portal.call(made_async.aclose())
+
+
+def test_a_lost_answer_sent_again_holds_the_lock_once(relayed_client, relay, redis_client, request):
+    """The connection drops just after Redis took the lock, before its answer arrives, and
+    redis-py sends the script again. Redisson's own lock script counted the owner twice there:
+    held at 2, the release left 1, and the key stayed held for all of `max_hold` (seen on both
+    providers). This port's renews its own owner's lease and counts nothing."""
+    provider = RedisKeyedLockProvider(
+        relayed_client, namespace=f"t-{abs(hash(request.node.name)) % 100000}"
+    )
+    k = key(request)
+    stored = f"{provider._prefix}{k}"
+    with provider.acquire("warm-up", SHORT):  # loads the script: the next acquire is one EVALSHA
+        pass
+    relay.lose_the_next_answer()
+    lease = provider.acquire(k, timedelta(seconds=30))
+    assert relay.lost == 1, "the answer was lost and the script sent again"
+    assert list(redis_client.hgetall(stored).values()) == ["1"]
+    lease.release()
+    assert redis_client.exists(stored) == 0, "the release freed the key"
+    provider.close()
+
+
 # -- pinned to real Redisson -------------------------------------------------------------------
 #
 # `tests/fixtures/redisson/java-3.39.0.monitor.log` is what Redis's MONITOR printed while Ekbatan's
 # Java `RedisKeyedLockProvider`, on Redisson 3.39.0, ran the scenarios in
-# `RedissonRecordingTest.java` beside it. The tests above check this port against its own copy of
-# Redisson's scripts; these two check that copy against the real thing, without needing Java.
+# `RedissonRecordingTest.java` beside it. Redisson 4.8.0, which Java's build pins now, sends the
+# same two scripts (the same SHA-1s). The tests above check this port's behaviour; these check its
+# scripts against the real ones, without needing Java: the unlock is Redisson's own, the lock is
+# Redisson's but for one branch (see `_LOCK`).
 # To re-record after a Redisson upgrade: run that test against a Redis under `redis-cli monitor`.
 
 _RECORDING = Path(__file__).parents[1] / "fixtures" / "redisson" / "java-3.39.0.monitor.log"
@@ -625,16 +730,33 @@ def _normalised(lines: list[str], scripts: dict[str, str]) -> list[tuple[str, ..
     return [c for i, c in enumerate(out) if not (c[1] == "script" and out[i - 1 : i] == [c])]
 
 
-def test_the_scripts_are_redissons_own():
-    """The Lua this port sends is the Lua real Redisson sends, character for character."""
-    from ekbatan.locks.redis import _LOCK, _UNLOCK
-
+def _recorded_scripts() -> set[str]:
+    """The Lua real Redisson sent in the recording."""
     sent = set()
     for line in _RECORDING.read_text().splitlines():
         parsed = _monitor_line(line)
         if parsed and parsed[0] == "client" and parsed[1][0].upper() == "EVAL":
             sent.add(parsed[1][1])
-    assert sent == {_LOCK, _UNLOCK}, "Redisson 3.39.0 sends other scripts than this port copies"
+    return sent
+
+
+def _redisson_lock() -> str:
+    """Real Redisson's lock script, from the recording: the one that answers with `pttl`."""
+    (lock,) = [script for script in _recorded_scripts() if "pttl" in script]
+    return lock
+
+
+def test_the_unlock_is_redissons_own_and_the_lock_redissons_but_for_one_branch():
+    """The unlock this port sends is real Redisson's, character for character. The lock is not:
+    for its own owner it renews the lease without counting up (see
+    `test_a_lost_answer_sent_again_holds_the_lock_once`); a new holder it counts as Redisson
+    does."""
+    from ekbatan.locks.redis import _LOCK, _UNLOCK
+
+    redisson_lock = _redisson_lock()
+    assert _recorded_scripts() == {redisson_lock, _UNLOCK}, "Redisson sends other scripts"
+    assert redisson_lock != _LOCK
+    assert _LOCK.count("hincrby") == 1, "only a new holder is counted"
 
 
 def test_redis_sees_from_this_port_exactly_what_it_saw_from_java(redis_client, lock_client):
@@ -645,7 +767,7 @@ def test_redis_sees_from_this_port_exactly_what_it_saw_from_java(redis_client, l
 
     from ekbatan.locks.redis import _LOCK, _UNLOCK
 
-    scripts = {_LOCK: "lock", _UNLOCK: "unlock"}
+    scripts = {_LOCK: "lock", _redisson_lock(): "lock", _UNLOCK: "unlock"}
     scripts |= {hashlib.sha1(s.encode()).hexdigest(): n for s, n in list(scripts.items())}
     provider = RedisKeyedLockProvider(lock_client)  # the default namespace, as Java's
     hold = timedelta(seconds=30)
