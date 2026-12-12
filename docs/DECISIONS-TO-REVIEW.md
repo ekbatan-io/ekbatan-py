@@ -1679,22 +1679,25 @@ with default clients: held at 2, the release left 1, and the key stayed held for
 | **The recording stays Redisson 3.39.0's** | Redisson 4.8.0, which Java pins now, sends the same two scripts (the same SHA-1s); the module docstring, which named 3.39.0 as Java's version, now names 4.8.0 | re-record under 4.8.0 |
 
 
-## Batches past one statement's values are split, all or nothing (EKB-0606)
+## Batches past one statement's values are split (EKB-0606, EKB-0608)
 
 Asked for on 2026-12-12 ("fix python's updates the same way"), after a run showed Java's jOOQ
 sending 9000 wallets as one PostgreSQL statement with the values in the SQL text, where this
 port's batch update was refused past 65535 values on psycopg (32767 on asyncpg), and past 500 rows
-on SQLite. Rust was fixed the same way the day before. Proven on all four databases, sync and async:
-`tests/integration/test_large_batches.py`; 30 of its 48 database runs fail on the old code, and
-removing the transaction or the savepoint each fails it again.
+on SQLite. Proven on all four databases, sync and async: `tests/integration/test_large_batches.py`.
+
+EKB-0606 wrapped the pieces in a transaction of their own outside one, and in a savepoint inside
+one. **The user rejected that the same day** ("i don't like you to impose transactions, without
+user knowing about it"): transaction boundaries are the user's to choose and to see. EKB-0608
+removed both, before anything was pushed. The pieces now run on the connection the write uses
+anyway, and the docs say how to make a large batch all or nothing.
 
 | decision | why | the other way |
 | --- | --- | --- |
-| **The framework opens a transaction of its own for a batch it sends as several statements outside one** | to its caller a batch call is one write, and Java's is one statement, all or nothing. This reverses the old "the repository never opens a transaction" for that case only; that rule came with dropping the old 500-row split, on the belief that Java's large batches fail, and they do not | leave splitting to the caller, as before: a batch past the limit is refused |
+| **No transaction and no savepoint is opened for the pieces** | the user's decision (above); outside a transaction each piece is saved as it runs, so a failed one leaves the earlier ones saved, and the docs say to run a large batch inside a transaction for all or nothing | a transaction of their own outside one and a savepoint inside one (EKB-0606, rejected), or refuse a batch too big for one statement when no transaction is open |
+| **`add_all_no_result` hands the driver every row in one call, as before** | the same rule: the driver may send them as several statements (SQLite one a row, PyMySQL one a megabyte), and outside a transaction that is the caller's to wrap | a transaction of its own for more than one row (EKB-0606, rejected) |
 | **Cut at 32,700 values on every database, MySQL and MariaDB too** | the figure SQLAlchemy already splits an insert at, under every driver's limit; PyMySQL has no placeholder limit, but one rule is easier to trust and keeps each statement's size down | no split on MySQL/MariaDB, where a 9000-row update was one statement |
 | **SQLite's batch update is cut at 500 rows** | SQLite's default limit on the parts of one UNION ALL; 501 rows failed | read the limit at run time, or give SQLite the `VALUES` form PostgreSQL has |
-| **Inside a transaction the pieces run in a savepoint; the driver's own parts of an insert do not** | a failed piece then takes the earlier ones back, as one failed statement would, and PostgreSQL's transaction stays usable. A savepoint around every insert an action makes would cost two round trips each, for a difference only a caller who catches the error and commits anyway could see | a savepoint for both, or for neither |
-| **An insert with nothing to read back, of more than one row, gets a transaction of its own outside one** | the driver sends it in parts (SQLite one statement a row, PyMySQL one a megabyte), and 9 of 10 rows stayed written on SQLite when the tenth failed | only when the batch is large |
-| **The version check runs once, after every piece; outside a transaction the rows that matched stay written** | what Java's one statement does, and what Rust does; the error names the whole batch | check each piece and roll all of them back |
+| **The version check runs once, after every piece; outside a transaction the rows that matched stay written** | what Java's one statement does; the error names the whole batch | check each piece and stop at the first short one |
 | **The columns are checked across the whole batch, not per piece** | a batch is refused for exactly what one statement would be refused for | check each piece |
-| **0.2.1, a patch, for both packages** | a fix: behaviour changes only where the old code failed or left part of a batch written; the two packages have always moved together | 0.3.0 |
+| **0.2.1, a patch, for both packages** | a fix: a batch update past the limit used to be refused; the two packages have always moved together | 0.3.0 |

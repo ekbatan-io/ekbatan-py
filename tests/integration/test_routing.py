@@ -531,7 +531,7 @@ def test_a_write_outside_a_unit_of_work_opens_no_transaction(registry, wallet_re
 
 def test_a_batch_under_the_value_limit_is_one_statement(registry, wallet_repository):
     """250 rows are far under one statement's values, so nothing is cut. A batch past them is
-    written in several statements, all or nothing - see test_large_batches."""
+    written in several statements - see test_large_batches."""
     seen = _statements(registry.default.primary.sqlalchemy_engine)
 
     many = [

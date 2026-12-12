@@ -1,13 +1,12 @@
-"""Batch writes past what one statement can carry, and batches the driver sends in parts.
+"""Batch writes past what one statement can carry.
 
 One statement carries at most 65535 values on PostgreSQL through psycopg, 32767 through asyncpg
 and 32766 on SQLite, where a UNION ALL - a batch update's shape there - may also have at most 500
 parts. Java's jOOQ sends a larger batch as one statement with its values written into the SQL
-text. Here a batch past ``_MAX_VALUES`` values is cut into several statements, and every one of
-them is written or none is: in a transaction of their own outside one, in a savepoint inside one.
-
-An insert with nothing to read back is handed to the driver whole, and the driver sends it in
-parts of its own - SQLite one statement a row, PyMySQL one a megabyte. It is all or nothing too.
+text. Here a batch past ``_MAX_VALUES`` values is cut into several statements, sent one after
+another on the connection the write uses anyway. Nothing opens a transaction or a savepoint for
+them - the user's to decide (2026-12-12): inside the caller's transaction they go with it, and
+outside one each is saved as it runs, so a failed one leaves the earlier ones saved.
 
 Every failure below is a real one from the database: a duplicate in a unique column, placed in
 the batch's last row so that it lands in its last statement.
@@ -267,37 +266,67 @@ def test_a_sqlite_batch_update_of_more_than_500_rows_is_written(items, registry,
     assert set(stored_items(registry).values()) == {(2, f"renamed-{i}") for i in range(501)}
 
 
-# ------------------------------------------------------------ all or nothing, outside a transaction
+# ---------------------------------------------- a failed piece, outside and inside a transaction
 
 
-@pytest.mark.parametrize("method", ["add_all", "add_all_no_result"])
-def test_an_insert_whose_last_piece_fails_writes_nothing(items, registry, method):
-    """Without a transaction each statement commits by itself: the first piece used to stay
-    written when the last one failed."""
-    with pytest.raises(IntegrityError):
-        getattr(items, method)(some_items(TWO_PIECES, last_repeats_first=True))
-
-    assert stored_items(registry) == {}, "not one row"
+def items_at(registry, version: int) -> int:
+    return sum(1 for got, _ in stored_items(registry).values() if got == version)
 
 
-@pytest.mark.parametrize("method", ["add_all", "add_all_no_result"])
-def test_a_small_insert_the_driver_splits_writes_nothing_when_one_row_fails(
-    items, registry, method
+def before_the_last(pieces: list[slice], total: int) -> int:
+    """How many rows the pieces before the last one hold."""
+    return total - len(range(total)[pieces[-1]])
+
+
+def test_an_insert_whose_last_piece_fails_outside_a_transaction_keeps_the_earlier_pieces(
+    items, registry, dialect
 ):
-    """Ten rows are one call, but the driver may send them as several statements: SQLite's
-    one a row. Nine of the ten used to stay written there when the tenth was a duplicate."""
+    """Nothing wraps the pieces, so each one is saved as it runs: the batch raises, and exactly
+    the rows of the pieces before the failed one are there."""
+    if dialect == "mysql":
+        pytest.skip("MySQL has no INSERT ... RETURNING: the batch goes to the driver whole")
+    pieces = _pieces(TWO_PIECES, ITEM_VALUES)
+    assert len(pieces) == 2
+
     with pytest.raises(IntegrityError):
-        getattr(items, method)(some_items(10, last_repeats_first=True))
+        items.add_all(some_items(TWO_PIECES, last_repeats_first=True))
+
+    assert len(stored_items(registry)) == before_the_last(pieces, TWO_PIECES)
+
+
+@pytest.mark.parametrize("method", ["update_all", "update_all_no_result"])
+def test_an_update_whose_last_piece_fails_outside_a_transaction_keeps_the_earlier_pieces(
+    items, registry, dialect, method
+):
+    stored = items.add_all(some_items(TWO_PIECES))
+    pieces = _pieces(TWO_PIECES, ITEM_VALUES, most_rows=500 if dialect == "sqlite" else None)
+    assert len(pieces) > 1
+
+    with pytest.raises(IntegrityError):
+        getattr(items, method)(renamed(stored, last_repeats_first=True))
+
+    saved = before_the_last(pieces, TWO_PIECES)
+    assert items_at(registry, 2) == saved, "the pieces before the failed one, saved"
+    assert items_at(registry, 1) == TWO_PIECES - saved, "the failed piece's rows, as they were"
+
+
+def test_an_insert_whose_last_piece_fails_inside_a_transaction_saves_nothing(items, registry):
+    """The caller's transaction is the unit: the error leaves the block and takes every piece
+    with it."""
+    with pytest.raises(IntegrityError), registry.default.transaction():
+        items.add_all(some_items(TWO_PIECES, last_repeats_first=True))
 
     assert stored_items(registry) == {}, "not one row"
 
 
 @pytest.mark.parametrize("method", ["update_all", "update_all_no_result"])
-def test_an_update_whose_last_piece_fails_writes_nothing(items, registry, method):
+def test_an_update_whose_last_piece_fails_inside_a_transaction_saves_nothing(
+    items, registry, method
+):
     stored = items.add_all(some_items(TWO_PIECES))
     before = stored_items(registry)
 
-    with pytest.raises(IntegrityError):
+    with pytest.raises(IntegrityError), registry.default.transaction():
         getattr(items, method)(renamed(stored, last_repeats_first=True))
 
     assert stored_items(registry) == before, "every row as it was, at version 1"
@@ -318,29 +347,6 @@ def test_a_stale_row_fails_a_split_batch_once_every_piece_has_run(items, registr
     assert {rows[item.id.value] for item in stored[1:]} == {
         (2, f"renamed-{i}") for i in range(1, TWO_PIECES)
     }, "every other row, in both pieces, written"
-
-
-# ------------------------------------------------------------- inside a transaction: a savepoint
-
-
-def test_a_split_update_failing_inside_a_transaction_takes_back_only_its_own_pieces(
-    items, registry
-):
-    """The pieces run in a savepoint, so a failed one takes the earlier ones with it and leaves
-    the transaction usable, exactly as one failed statement would. Without it, MySQL, MariaDB
-    and SQLite would keep the first piece in the transaction, and PostgreSQL would refuse every
-    statement after the failure."""
-    stored = items.add_all(some_items(TWO_PIECES))
-
-    with registry.default.transaction():
-        marker = items.add(some_items(1)[0].evolve(code="marker"))
-        with pytest.raises(IntegrityError):
-            items.update_all(renamed(stored, last_repeats_first=True))
-        items.update(marker.evolve(code="after"))
-
-    rows = stored_items(registry)
-    assert rows.pop(marker.id.value) == (2, "after"), "the transaction went on and committed"
-    assert set(rows.values()) == {(1, f"code-{i}") for i in range(TWO_PIECES)}
 
 
 def test_a_split_batch_inside_a_transaction_commits_with_it(items, registry):

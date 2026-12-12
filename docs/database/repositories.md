@@ -287,10 +287,12 @@ whose rebuilt objects you do not need back. On a database without `RETURNING`, t
 otherwise has to rebuild the rows itself, and that costs time.
 
 A batch is one statement while it has at most 32,700 values (rows times columns), and an update on
-SQLite at most 500 rows. A larger batch is sent as several statements, and either all of them are
-written or none is: inside an open transaction they share a savepoint, and outside one they get a
-transaction of their own. The version check runs once, after the last statement, so a stale row
-fails a large batch exactly as it fails a small one.
+SQLite at most 500 rows. A larger batch is sent as several statements, one after another. The
+framework opens no transaction for them: inside your transaction (or an action) they all commit or
+roll back with it, and outside one each statement is saved as it runs, so if one fails the earlier
+ones stay saved. Run a large batch inside a transaction when it must be all or nothing. The version
+check runs once, after the last statement, so a stale row fails a large batch exactly as it fails a
+small one.
 
 **Reads**
 

@@ -165,27 +165,6 @@ class AbstractAsyncRepository[M: Persistable[Any, Any], R: Mapping[str, Any], K]
             yield conn
 
     @asynccontextmanager
-    async def _batch_writer(
-        self, shard: ShardIdentifier, *, pieces: int = 1, driver_splits: bool = False
-    ) -> AsyncIterator[AsyncDb]:
-        """Where a batch write goes: all of its statements or none, when it takes more than
-        one - see the sync :meth:`~ekbatan.repository.AbstractRepository._batch_writer`."""
-        if pieces == 1 and not driver_splits:
-            async with self.tx_db_else_db(shard=shard) as conn:
-                yield conn
-            return
-        manager = self._manager(None, None, shard)
-        current: AsyncDb | None = manager.current()
-        if current is None:
-            async with manager.transaction() as tx:
-                yield tx.connection
-        elif pieces > 1:
-            async with current.begin_nested():
-                yield current
-        else:
-            yield current
-
-    @asynccontextmanager
     async def _reader(
         self, *, key: K | None = None, shard: ShardIdentifier | None = None
     ) -> AsyncIterator[AsyncDb]:
@@ -387,23 +366,16 @@ class AbstractAsyncRepository[M: Persistable[Any, Any], R: Mapping[str, Any], K]
         await self.add_all_no_result([self._one(model)])
 
     async def add_all(self, models: Sequence[M]) -> list[M]:
-        """Insert, all or nothing however many rows, and read the rows back - see the sync
-        :meth:`~ekbatan.repository.AbstractRepository.add_all`."""
+        """Insert, and read the rows back - one statement, or several past the value limit; see
+        the sync :meth:`~ekbatan.repository.AbstractRepository.add_all`."""
         if not self._all(models):
             return []
         shard, rows = self._insert_rows(models)
 
-        # The shape is the live connection's to decide: a dialect learns some of what its server
-        # has - MariaDB's RETURNING - only on its first connect, and _dialect_of may be read
-        # before that. Its guess only says whether the driver will be handed the rows to split.
-        pieces = self._insert_pieces(rows)
-        driver_splits = len(rows) > 1 and not self._dialect_of(shard).insert_returning
-        async with self._batch_writer(
-            shard, pieces=len(pieces), driver_splits=driver_splits
-        ) as conn:
+        async with self.tx_db_else_db(shard=shard) as conn:
             if conn.dialect.insert_returning:
                 written: list[Row[Any]] = []
-                for piece in pieces:
+                for piece in self._insert_pieces(rows):
                     written.extend(
                         await conn.execute(
                             self._insert_returning(), rows[piece], execution_options=_ONE_STATEMENT
@@ -414,12 +386,13 @@ class AbstractAsyncRepository[M: Persistable[Any, Any], R: Mapping[str, Any], K]
         return [self.from_record(self._as_record(r)) for r in rows]
 
     async def add_all_no_result(self, models: Sequence[M]) -> None:
-        """Insert without reading anything back, all or nothing."""
+        """Insert without reading anything back - see the sync
+        :meth:`~ekbatan.repository.AbstractRepository.add_all_no_result`."""
         if not self._all(models):
             return
         with self._writing("BATCH_INSERT", len(models)):
             shard, rows = self._insert_rows(models)
-            async with self._batch_writer(shard, driver_splits=len(rows) > 1) as conn:
+            async with self.tx_db_else_db(shard=shard) as conn:
                 await conn.execute(insert(self.table), rows)
 
     async def update(self, model: M) -> M:
@@ -430,8 +403,8 @@ class AbstractAsyncRepository[M: Persistable[Any, Any], R: Mapping[str, Any], K]
         await self.update_all_no_result([self._one(model)])
 
     async def update_all(self, models: Sequence[M]) -> list[M]:
-        """Update under the optimistic lock - one statement, or several all or nothing past
-        the value limit - and read the rows back. A short count raises
+        """Update under the optimistic lock - one statement, or several past the value limit,
+        none of them in a transaction this opens - and read the rows back. A short count raises
         :class:`~ekbatan.errors.StaleRecordError`, as in sync."""
         written = await self._apply_updates(self._all(models), read_back=True)
         return written if written is not None else []
@@ -448,13 +421,12 @@ class AbstractAsyncRepository[M: Persistable[Any, Any], R: Mapping[str, Any], K]
             return [] if read_back else None
         shard, stamped = self._stamped(models)
         records, columns = self._update_records(stamped)
-        pieces = self._update_pieces(shard, len(stamped), columns)
 
         written: list[Row[Any]] = []
         affected = 0
-        async with self._batch_writer(shard, pieces=len(pieces)) as conn:
+        async with self.tx_db_else_db(shard=shard) as conn:
             returning = read_back and conn.dialect.update_returning
-            for piece in pieces:
+            for piece in self._update_pieces(conn.dialect.name, len(stamped), columns):
                 stmt, binds = self._update_statement(
                     conn.dialect.name, stamped[piece], records[piece], columns, returning=returning
                 )

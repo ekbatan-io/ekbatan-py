@@ -84,16 +84,18 @@ _PRIOR = "_prior_version"
 _NO_PAGING = 1_000_000
 
 #: SQLAlchemy otherwise splits a RETURNING insert into pages of a thousand rows, each its own
-#: statement - outside a transaction, its own commit. Where a batch is split is decided here
-#: instead (:data:`_MAX_VALUES`), and the pieces are written all or nothing.
+#: statement. Where a batch is split is decided here instead (:data:`_MAX_VALUES`).
 _ONE_STATEMENT = {"insertmanyvalues_page_size": _NO_PAGING}
 
-#: The most values one statement of a batch write carries. A batch with more is written as
-#: several statements, all or nothing - see ``AbstractRepository._batch_writer``. Java's jOOQ
-#: writes such a batch as one statement with its values in the SQL text instead; neither
-#: SQLAlchemy nor the drivers do that. The figure is the one SQLAlchemy already splits an insert
-#: at (``insertmanyvalues_max_parameters``): under asyncpg's 32767 and SQLite's 32766, and half
-#: of the 65535 PostgreSQL takes from psycopg.
+#: The most values one statement of a batch write carries. A batch with more is sent as several
+#: statements, one after another, on the connection the write would use anyway: inside the
+#: caller's transaction they join it, and outside one each is saved as it runs - so a failure
+#: leaves the earlier ones saved. Nothing here opens a transaction or a savepoint for them; run
+#: the batch inside a transaction, or an action, for all or nothing. Java's jOOQ writes such a
+#: batch as one statement with its values in the SQL text instead; neither SQLAlchemy nor the
+#: drivers do that. The figure is the one SQLAlchemy already splits an insert at
+#: (``insertmanyvalues_max_parameters``): under asyncpg's 32767 and SQLite's 32766, and half of
+#: the 65535 PostgreSQL takes from psycopg.
 _MAX_VALUES = 32_700
 
 #: SQLite refuses a compound SELECT of more than 500 parts (``SQLITE_MAX_COMPOUND_SELECT``), and
@@ -892,25 +894,17 @@ class _RepositoryCore[M: Persistable[Any, Any], R: Mapping[str, Any], K](ABC):
         """The shard a batch of updates goes to, and each row one version on."""
         return self.shard_of_all(models), [self._next_version(m) for m in models]
 
-    def _dialect_of(self, shard: ShardIdentifier) -> Any:
-        """The SQLAlchemy dialect of the shard's primary, read without taking a connection: a
-        batch is cut into pieces before one is taken, because how many there are decides which
-        connection it goes on (:meth:`AbstractRepository._batch_writer`)."""
-        return self._manager(None, None, shard).primary.sqlalchemy_engine.dialect
-
     def _insert_pieces(self, rows: Sequence[Mapping[str, Any]]) -> list[slice]:
         """The statements a RETURNING insert of ``rows`` is written in: one, unless its values
         pass :data:`_MAX_VALUES`. One value a row is kept spare for the counter SQLAlchemy adds
         to put the returned rows back in order."""
         return _pieces(len(rows), len(rows[0]) + 1)
 
-    def _update_pieces(
-        self, shard: ShardIdentifier, count: int, columns: Sequence[str]
-    ) -> list[slice]:
+    def _update_pieces(self, dialect: str, count: int, columns: Sequence[str]) -> list[slice]:
         """The statements a batch update of ``count`` rows is written in: one, unless its values
         - each row's columns and the version it was read at - pass :data:`_MAX_VALUES`, or it
         passes the rows a UNION ALL may have on SQLite."""
-        sqlite = self._dialect_of(shard).name == "sqlite"
+        sqlite = dialect == "sqlite"
         return _pieces(
             count, len(columns) + 1, most_rows=_SQLITE_MOST_UNION_ROWS if sqlite else None
         )
@@ -1146,48 +1140,9 @@ class AbstractRepository[M: Persistable[Any, Any], R: Mapping[str, Any], K](
         is atomic on the caller's behalf, and getting it wrong in both directions - wrapping a
         single statement that needed nothing, and quietly making a multi-statement call atomic
         so that nobody noticed it had become one.
-
-        The one exception is the framework's own: a batch write the framework has to send as
-        several statements goes through :meth:`_batch_writer` instead.
         """
         with self._manager(key, model, shard).connection() as conn:
             yield conn
-
-    @contextmanager
-    def _batch_writer(
-        self, shard: ShardIdentifier, *, pieces: int = 1, driver_splits: bool = False
-    ) -> Iterator[Db]:
-        """Where a batch write goes: the same place :meth:`tx_db_else_db` sends it, unless it
-        takes more than one statement - then all of them are written or none.
-
-        To its caller a batch write is one write, and Java's is one statement. Here it is
-        several in two cases. ``pieces``: the batch passed :data:`_MAX_VALUES` and was cut
-        into that many statements here. ``driver_splits``: an insert with no rows to read back
-        is handed to the driver as one call of many rows, and the driver sends it as several
-        statements - SQLite's one a row, PyMySQL's one a megabyte.
-
-        Outside a transaction either one gets a transaction of its own; written as they were,
-        each statement would commit by itself and a failure would leave part of the batch
-        written. Inside one, the pieces cut here run in a savepoint, so a failed piece takes
-        the earlier ones with it, exactly as a failed statement does. The driver's statements
-        do not: they join the transaction as they are, because a savepoint around every insert
-        an action makes would cost two round trips each, for a difference only a caller who
-        catches the error and commits anyway could see.
-        """
-        if pieces == 1 and not driver_splits:
-            with self.tx_db_else_db(shard=shard) as conn:
-                yield conn
-            return
-        manager = self._manager(None, None, shard)
-        current: Db | None = manager.current()
-        if current is None:
-            with manager.transaction() as tx:
-                yield tx.connection
-        elif pieces > 1:
-            with current.begin_nested():
-                yield current
-        else:
-            yield current
 
     # ------------------------------------------------------------------ reads
 
@@ -1358,10 +1313,12 @@ class AbstractRepository[M: Persistable[Any, Any], R: Mapping[str, Any], K](
         self.add_all_no_result([self._one(model)])
 
     def add_all(self, models: Sequence[M]) -> list[M]:
-        """Insert, all or nothing however many rows there are, and read the rows back.
+        """Insert, and read the rows back.
 
-        One statement, up to :data:`_MAX_VALUES` values; a larger batch is written in several,
-        all or nothing (:meth:`_batch_writer`). Java's is one statement whatever its size.
+        One statement, up to :data:`_MAX_VALUES` values. A larger batch is several statements,
+        one after another: outside a transaction each is saved as it runs, so a failure leaves
+        the earlier ones saved. Run it inside a transaction, or an action, for all or nothing.
+        Java's is one statement whatever its size.
 
         Reading back is ``RETURNING`` where the dialect has it, so it costs no extra round
         trip - but it does put every inserted row on the wire, which for a large batch is real
@@ -1381,15 +1338,10 @@ class AbstractRepository[M: Persistable[Any, Any], R: Mapping[str, Any], K](
             return []
         shard, rows = self._insert_rows(models)
 
-        # The shape is the live connection's to decide: a dialect learns some of what its server
-        # has - MariaDB's RETURNING - only on its first connect, and _dialect_of may be read
-        # before that. Its guess only says whether the driver will be handed the rows to split.
-        pieces = self._insert_pieces(rows)
-        driver_splits = len(rows) > 1 and not self._dialect_of(shard).insert_returning
-        with self._batch_writer(shard, pieces=len(pieces), driver_splits=driver_splits) as conn:
+        with self.tx_db_else_db(shard=shard) as conn:
             if conn.dialect.insert_returning:
                 written: list[Row[Any]] = []
-                for piece in pieces:
+                for piece in self._insert_pieces(rows):
                     written.extend(
                         conn.execute(
                             self._insert_returning(), rows[piece], execution_options=_ONE_STATEMENT
@@ -1403,14 +1355,16 @@ class AbstractRepository[M: Persistable[Any, Any], R: Mapping[str, Any], K](
         """Insert without reading anything back.
 
         For the thousand-row import whose rows nobody is going to read. Never asks for
-        ``RETURNING``, so nothing crosses the wire on the way home. All or nothing, like
-        :meth:`add_all`: the driver may send it as several statements (:meth:`_batch_writer`).
+        ``RETURNING``, so nothing crosses the wire on the way home. The rows go to the driver in
+        one call, and the driver may send them as several statements - SQLite's one a row,
+        PyMySQL's one a megabyte - so outside a transaction a failed row can leave earlier ones
+        saved, as with :meth:`add_all`.
         """
         if not self._all(models):
             return
         with self._writing("BATCH_INSERT", len(models)):
             shard, rows = self._insert_rows(models)
-            with self._batch_writer(shard, driver_splits=len(rows) > 1) as conn:
+            with self.tx_db_else_db(shard=shard) as conn:
                 conn.execute(insert(self.table), rows)
 
     def update(self, model: M) -> M:
@@ -1429,16 +1383,20 @@ class AbstractRepository[M: Persistable[Any, Any], R: Mapping[str, Any], K](
         server-side plans, pipelined at best. So the batch becomes one derived table joined
         against the target.
 
-        A larger batch is cut into several such statements, written all or nothing
-        (:meth:`_batch_writer`) - Java's jOOQ sends it as one statement with its values in the
-        SQL text, which nothing here does. The count is checked once all of them have run.
+        A larger batch is cut into several such statements, sent one after another on the same
+        connection - Java's jOOQ sends it as one statement with its values in the SQL text,
+        which nothing here does. Outside a transaction each is saved as it runs, so a failed
+        statement leaves the earlier ones saved; inside one they all go with it. Nothing here
+        opens a transaction or a savepoint for them: run the batch inside a transaction, or an
+        action, for all or nothing.
 
-        If the affected count is short, someone else got there first and the call raises. Inside
-        a unit of work that rolls the whole thing back. Outside one there is no transaction to
-        roll back and the statements have already committed what they matched, as Java's one
-        statement has: the reason to run a batch inside a unit of work when its rows belong
-        together. The count is trustworthy because every row's version changes, so no row can
-        be reported unaffected for having been written its own values.
+        The count is checked once every statement has run. If it is short, someone else got
+        there first and the call raises. Inside a unit of work that rolls the whole thing back.
+        Outside one there is no transaction to roll back and the statements have already saved
+        what they matched, as Java's one statement has: the reason to run a batch inside a unit
+        of work when its rows belong together. The count is trustworthy because every row's
+        version changes, so no row can be reported unaffected for having been written its own
+        values.
         """
         written = self._apply_updates(self._all(models), read_back=True)
         return written if written is not None else []
@@ -1455,13 +1413,12 @@ class AbstractRepository[M: Persistable[Any, Any], R: Mapping[str, Any], K](
             return [] if read_back else None
         shard, stamped = self._stamped(models)
         records, columns = self._update_records(stamped)
-        pieces = self._update_pieces(shard, len(stamped), columns)
 
         written: list[Row[Any]] = []
         affected = 0
-        with self._batch_writer(shard, pieces=len(pieces)) as conn:
+        with self.tx_db_else_db(shard=shard) as conn:
             returning = read_back and conn.dialect.update_returning
-            for piece in pieces:
+            for piece in self._update_pieces(conn.dialect.name, len(stamped), columns):
                 stmt, binds = self._update_statement(
                     conn.dialect.name, stamped[piece], records[piece], columns, returning=returning
                 )

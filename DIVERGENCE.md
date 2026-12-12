@@ -509,14 +509,13 @@ one would corrupt both - and it is the one thing about this that surprises peopl
 
 ## Transactions are the caller's, and batching with them
 
-> **parity** - A batch call is all or nothing in both ports, whatever its size. Recorded because the mechanism differs: Java sends one statement, this port may send several in a transaction of their own.
+> **diverges** - Java sends a batch as one statement, so it is all or nothing on its own. Here a batch past one statement's values is several statements, and outside a transaction a failed one leaves the earlier ones saved. Neither port opens a transaction for the caller.
 
-Neither port's repository opens a transaction for a write of one statement. Inside one it joins;
-outside one each statement commits itself - Java's `db()` is a jOOQ context over a DataSource with
-auto-commit left on, and here it is a connection in `AUTOCOMMIT`. SQLAlchemy will not do that by
-default: an `execute` outside a transaction quietly begins one, and closing without `commit` rolls
-it back, so a write would vanish. `AUTOCOMMIT` is how you ask for what the JDBC driver gives Java
-for free.
+Neither port's repository opens a transaction. Inside one it joins; outside one each statement
+commits itself - Java's `db()` is a jOOQ context over a DataSource with auto-commit left on, and
+here it is a connection in `AUTOCOMMIT`. SQLAlchemy will not do that by default: an `execute`
+outside a transaction quietly begins one, and closing without `commit` rolls it back, so a write
+would vanish. `AUTOCOMMIT` is how you ask for what the JDBC driver gives Java for free.
 
 A batch call is **one statement** in Java, however many rows. One statement carries at most 65535
 values on PostgreSQL, and jOOQ does not stop there: past that it writes the values into the SQL
@@ -526,17 +525,23 @@ text instead of sending them beside it, and the batch is still one statement. Me
 
 Neither SQLAlchemy nor the drivers do that, so here a batch is one statement while it has at most
 32,700 values - the figure SQLAlchemy already splits an insert at - and an update on SQLite at most
-500 rows, the parts SQLite allows a UNION ALL. A larger batch is cut into several statements, and
-they are written all or nothing: in a savepoint inside an open transaction, in a transaction of
-their own outside one. The same goes for an insert with nothing to read back, which the driver
-sends in parts of its own - SQLite one statement a row, PyMySQL one a megabyte. Before 0.2.1 a
+500 rows, the parts SQLite allows a UNION ALL. A larger batch is cut into several statements and
+sent one after another on the connection the write uses anyway. Inside the caller's transaction,
+or an action's, they commit or roll back with it. Outside one each is saved as it runs, so a
+failed statement leaves the earlier ones saved - where Java's one statement would have saved
+nothing. Run a large batch inside a transaction when it must be all or nothing. Before 0.2.1 a
 batch update past the limit was refused (PostgreSQL: "number of parameters must be between 0 and
-65535"; SQLite past 500 rows: "too many terms in compound SELECT"), and an insert the driver split
-committed part by part, so a failed row left the ones before it written.
+65535"; SQLite past 500 rows: "too many terms in compound SELECT").
 
-This port once split at five hundred rows in a transaction of its own, and stopped on the belief
-that Java's large batches fail - a reason to leave splitting to the caller. Java's do not fail, so
-the split is back, all or nothing as Java's one statement is.
+For a few hours of 2026-12-12 (EKB-0606, never pushed) the pieces got a transaction of their own
+outside one, and a savepoint inside one, to stay all or nothing as Java's statement is. The user
+rejected it the same day: the framework does not open a transaction, or a savepoint, without the
+user knowing. This port also once split at five hundred rows in a transaction of its own, and
+stopped on the belief that Java's large batches fail; they do not.
+
+An insert with nothing to read back is handed to the driver in one call, and the driver may send
+it as several statements - SQLite one a row, PyMySQL one a megabyte - with the same consequence
+outside a transaction.
 
 The optimistic lock is checked once every statement has run, against the batch as a whole, as
 Java checks its one statement's count: a batch update whose lock misses on one row raises, and the
