@@ -509,7 +509,7 @@ one would corrupt both - and it is the one thing about this that surprises peopl
 
 ## Transactions are the caller's, and batching with them
 
-> **diverges** - Java sends a batch as one statement, so it is all or nothing on its own. Here a batch past one statement's values is several statements, and outside a transaction a failed one leaves the earlier ones saved. Neither port opens a transaction for the caller.
+> **chosen** - by the user (2026-12-12): neither port opens a transaction for the caller. Java sends a batch as one statement, so it is all or nothing on its own; here a batch past one statement's values is several statements, and outside a transaction a failed one leaves the earlier ones saved. [DECISIONS-TO-REVIEW.md](docs/DECISIONS-TO-REVIEW.md#batches-past-one-statements-values-are-split-ekb-0606-ekb-0608)
 
 Neither port's repository opens a transaction. Inside one it joins; outside one each statement
 commits itself - Java's `db()` is a jOOQ context over a DataSource with auto-commit left on, and
