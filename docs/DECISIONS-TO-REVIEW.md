@@ -1678,3 +1678,23 @@ with default clients: held at 2, the release left 1, and the key stayed held for
 | **No give-back after a failed acquire** | Java has none either: Redisson 4.8.0 gives back only when replica sync fails, not after a timeout; the async provider's give-back on cancellation stays | send the unlock for the owner after any acquire that may have run, as ekbatan-rs does |
 | **The recording stays Redisson 3.39.0's** | Redisson 4.8.0, which Java pins now, sends the same two scripts (the same SHA-1s); the module docstring, which named 3.39.0 as Java's version, now names 4.8.0 | re-record under 4.8.0 |
 
+
+## Batches past one statement's values are split, all or nothing (EKB-0606)
+
+Asked for on 2026-12-12 ("fix python's updates the same way"), after a run showed Java's jOOQ
+sending 9000 wallets as one PostgreSQL statement with the values in the SQL text, where this
+port's batch update was refused past 65535 values on psycopg (32767 on asyncpg), and past 500 rows
+on SQLite. Rust was fixed the same way the day before. Proven on all four databases, sync and async:
+`tests/integration/test_large_batches.py`; 30 of its 48 database runs fail on the old code, and
+removing the transaction or the savepoint each fails it again.
+
+| decision | why | the other way |
+| --- | --- | --- |
+| **The framework opens a transaction of its own for a batch it sends as several statements outside one** | to its caller a batch call is one write, and Java's is one statement, all or nothing. This reverses the old "the repository never opens a transaction" for that case only; that rule came with dropping the old 500-row split, on the belief that Java's large batches fail, and they do not | leave splitting to the caller, as before: a batch past the limit is refused |
+| **Cut at 32,700 values on every database, MySQL and MariaDB too** | the figure SQLAlchemy already splits an insert at, under every driver's limit; PyMySQL has no placeholder limit, but one rule is easier to trust and keeps each statement's size down | no split on MySQL/MariaDB, where a 9000-row update was one statement |
+| **SQLite's batch update is cut at 500 rows** | SQLite's default limit on the parts of one UNION ALL; 501 rows failed | read the limit at run time, or give SQLite the `VALUES` form PostgreSQL has |
+| **Inside a transaction the pieces run in a savepoint; the driver's own parts of an insert do not** | a failed piece then takes the earlier ones back, as one failed statement would, and PostgreSQL's transaction stays usable. A savepoint around every insert an action makes would cost two round trips each, for a difference only a caller who catches the error and commits anyway could see | a savepoint for both, or for neither |
+| **An insert with nothing to read back, of more than one row, gets a transaction of its own outside one** | the driver sends it in parts (SQLite one statement a row, PyMySQL one a megabyte), and 9 of 10 rows stayed written on SQLite when the tenth failed | only when the batch is large |
+| **The version check runs once, after every piece; outside a transaction the rows that matched stay written** | what Java's one statement does, and what Rust does; the error names the whole batch | check each piece and roll all of them back |
+| **The columns are checked across the whole batch, not per piece** | a batch is refused for exactly what one statement would be refused for | check each piece |
+| **0.2.1, a patch, for both packages** | a fix: behaviour changes only where the old code failed or left part of a batch written; the two packages have always moved together | 0.3.0 |

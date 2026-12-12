@@ -529,9 +529,9 @@ def test_a_write_outside_a_unit_of_work_opens_no_transaction(registry, wallet_re
     assert found is not None, "and it committed - a separate connection sees it"
 
 
-def test_a_batch_is_one_statement_however_many_rows(registry, wallet_repository):
-    """Nothing is chunked. Splitting a batch past the server's bind-parameter ceiling is the
-    caller's, because only they know what the pieces mean if one of them fails."""
+def test_a_batch_under_the_value_limit_is_one_statement(registry, wallet_repository):
+    """250 rows are far under one statement's values, so nothing is cut. A batch past them is
+    written in several statements, all or nothing - see test_large_batches."""
     seen = _statements(registry.default.primary.sqlalchemy_engine)
 
     many = [

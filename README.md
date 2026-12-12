@@ -119,7 +119,7 @@ shard - safely, from any number of processes at once.
 | **models and entities** | frozen dataclasses; a change is `evolve(..., emit=...)` |
 | **the plan and the executor** | one transaction per shard, rows then events, retry on a lost race |
 | **the outbox** | one table, the JSON Java writes, and a seam to replace the whole store |
-| **repositories** | field-name mapping, optimistic locking, soft deletion, batches as one statement |
+| **repositories** | field-name mapping, optimistic locking, soft deletion, batches all or nothing |
 | **sharding** | shard bits in the id, per-shard commits, cross-shard refused by default |
 | **keyed locks** | in-process, Postgres advisory, MySQL and MariaDB `GET_LOCK`; reentrant, watchdogged |
 | **the local event handler** | fan-out and dispatch, at-least-once, capped backoff, retention |

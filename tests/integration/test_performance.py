@@ -76,10 +76,9 @@ def test_updating_many_rows_is_one_statement_not_one_each(wallet_repository, sql
     assert {w.balance for w in wallet_repository.find_all()} == {Decimal("2.0000")}
 
 
-def test_a_large_batch_is_still_one_statement(registry, clock, sql):
-    """The framework sends one statement, however many rows, and never splits a batch by
-    itself - splitting one that exceeds the server's bind-parameter ceiling is the caller's,
-    because only the caller knows what the pieces mean if one of them fails."""
+def test_a_batch_under_the_value_limit_is_still_one_statement(registry, clock, sql):
+    """A batch is cut into several statements only past one statement's values (see
+    test_large_batches); under them it is one, however many rows."""
     wallet_repository = WalletRepository(Wallet, WALLETS, registry, clock=clock)
     stored = wallet_repository.add_all(some_wallets(35))
     sql.clear()
@@ -221,8 +220,13 @@ def test_a_batch_statement_is_composed_once_per_size(wallet_repository):
     stored = wallet_repository.add_all(some_wallets(6))
     stamped = [w.next_version() for w in stored]
 
-    first, binds = wallet_repository._update_statement("mysql", stamped, returning=False)
-    again, _ = wallet_repository._update_statement("mysql", stamped, returning=False)
+    records, columns = wallet_repository._update_records(stamped)
+    first, binds = wallet_repository._update_statement(
+        "mysql", stamped, records, columns, returning=False
+    )
+    again, _ = wallet_repository._update_statement(
+        "mysql", stamped, records, columns, returning=False
+    )
 
     assert again is first, (
         "a 500-row UNION ALL costs about 25ms to build, against 5ms for the VALUES form, so it "

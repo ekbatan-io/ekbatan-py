@@ -509,28 +509,41 @@ one would corrupt both - and it is the one thing about this that surprises peopl
 
 ## Transactions are the caller's, and batching with them
 
-> **parity** - Neither port's repository opens a transaction. Recorded because the mechanism differs, not the behaviour.
+> **parity** - A batch call is all or nothing in both ports, whatever its size. Recorded because the mechanism differs: Java sends one statement, this port may send several in a transaction of their own.
 
-Neither port's repository opens a transaction. Inside one it joins; outside one each statement
-commits itself - Java's `db()` is a jOOQ context over a DataSource with auto-commit left on, and
-here it is a connection in `AUTOCOMMIT`. SQLAlchemy will not do that by default: an `execute`
-outside a transaction quietly begins one, and closing without `commit` rolls it back, so a write
-would vanish. `AUTOCOMMIT` is how you ask for what the JDBC driver gives Java for free.
+Neither port's repository opens a transaction for a write of one statement. Inside one it joins;
+outside one each statement commits itself - Java's `db()` is a jOOQ context over a DataSource with
+auto-commit left on, and here it is a connection in `AUTOCOMMIT`. SQLAlchemy will not do that by
+default: an `execute` outside a transaction quietly begins one, and closing without `commit` rolls
+it back, so a write would vanish. `AUTOCOMMIT` is how you ask for what the JDBC driver gives Java
+for free.
 
-One repository call is therefore **one statement**, however many rows, in both ports. Nothing is
-chunked. Splitting a batch that would exceed the server's bind-parameter ceiling - 65535 on
-Postgres, a packet size on MySQL - belongs to the caller, because only the caller knows what the
-pieces mean if one of them fails.
+A batch call is **one statement** in Java, however many rows. One statement carries at most 65535
+values on PostgreSQL, and jOOQ does not stop there: past that it writes the values into the SQL
+text instead of sending them beside it, and the batch is still one statement. Measured on 2026-12-12:
+9000 wallets added and then updated in one action each went to PostgreSQL as one statement of about
+2 MB, while two wallets went as `$1, $2, ...` with the values beside them.
 
-This port did chunk, at five hundred rows, and opened a transaction to keep the pieces together.
-That made large batches work where Java's fail, at the cost of the framework deciding what was
-atomic on the caller's behalf. It now does neither.
+Neither SQLAlchemy nor the drivers do that, so here a batch is one statement while it has at most
+32,700 values - the figure SQLAlchemy already splits an insert at - and an update on SQLite at most
+500 rows, the parts SQLite allows a UNION ALL. A larger batch is cut into several statements, and
+they are written all or nothing: in a savepoint inside an open transaction, in a transaction of
+their own outside one. The same goes for an insert with nothing to read back, which the driver
+sends in parts of its own - SQLite one statement a row, PyMySQL one a megabyte. Before 0.2.1 a
+batch update past the limit was refused (PostgreSQL: "number of parameters must be between 0 and
+65535"; SQLite past 500 rows: "too many terms in compound SELECT"), and an insert the driver split
+committed part by part, so a failed row left the ones before it written.
 
-The consequence is worth stating plainly, and is the same on both ports: a batch update whose
-optimistic lock misses on one row raises, and the rows that did match are already written. Java's
+This port once split at five hundred rows in a transaction of its own, and stopped on the belief
+that Java's large batches fail - a reason to leave splitting to the caller. Java's do not fail, so
+the split is back, all or nothing as Java's one statement is.
+
+The optimistic lock is checked once every statement has run, against the batch as a whole, as
+Java checks its one statement's count: a batch update whose lock misses on one row raises, and the
+rows that did match are already written. Java's
 `should_throw_optimistic_lock_exception_when_updateAll_with_stale_versions` asserts exactly that.
 Inside a unit of work the executor's transaction takes the whole thing back; outside one there is
-nothing to take it back. Run a batch inside a unit of work when the pieces belong together.
+nothing to take it back. Run a batch inside a unit of work when its rows belong together.
 
 ## Retries match an exception exactly as Java's do
 
