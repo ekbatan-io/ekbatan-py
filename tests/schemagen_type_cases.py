@@ -154,6 +154,9 @@ POSTGRES = (
         Range(datetime(2026, 1, 1), datetime(2026, 2, 1)),
     ),
     Case("oid", "OID", "postgresql.OID()", 42),
+    # Reflected from SQLAlchemy 2.1.9 on; before, it was spelled `sql_type("tsquery")`, which the
+    # unit tests still cover. Both drivers read it as text.
+    Case("tsquery", "TSQUERY", "postgresql.TSQUERY()", "'a' & 'b'", where=False),
     Case("enum", "mood", 'sqlalchemy.Enum("happy", "sad", name="mood")', "sad"),
     # Types SQLAlchemy has no class for: written as PostgreSQL spells them, so create_all builds
     # the same column, and the value is what the driver gives - text. No `=` for either.
@@ -163,7 +166,6 @@ POSTGRES = (
     # driver reads it back as a list of the items' text.
     Case("xml_array", "XML[]", 'sql_type("xml[]")', "{<a/>}", expected=["<a/>"], where=False),
     # Spelled types both drivers read as text: the record says str (EKB-0428).
-    Case("tsquery", "TSQUERY", 'sql_type("tsquery")', "'a' & 'b'", where=False),
     Case("jsonpath", "JSONPATH", 'sql_type("jsonpath")', "$.a", expected='$."a"', where=False),
     # Declared with two dimensions, read back as a list of lists (EKB-0429).
     Case(

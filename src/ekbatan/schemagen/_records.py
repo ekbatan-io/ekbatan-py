@@ -157,10 +157,11 @@ def _dialect_type(t: TypeEngine[Any]) -> object | None:
     return None
 
 
-#: Types SQLAlchemy has no class for, written ``sql_type("...")``, that every driver reads as
-#: the same Python type - measured on psycopg and asyncpg, PyMySQL and aiomysql
+#: Types SQLAlchemy's reflection cannot name, written ``sql_type("...")``, that every driver
+#: reads as the same Python type - measured on psycopg and asyncpg, PyMySQL and aiomysql
 #: (``test_schemagen_types``). The others (``point`` reads as text on psycopg and as asyncpg's
-#: ``Point``) stay ``Any``.
+#: ``Point``) stay ``Any``. ``tsquery`` is one only before SQLAlchemy 2.1.9, which reflects it as
+#: ``TSQUERY``; its entry stays for the older versions ``SQLAlchemy>=2.0.30`` allows.
 _SPELLED: dict[str, dict[str, type]] = {
     "postgresql": {"xml": str, "tsquery": str, "jsonpath": str, "name": str},
     "mysql": dict.fromkeys(

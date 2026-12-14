@@ -268,7 +268,7 @@ again by `metadata.create_all`, and a value written and read back.
 | `TEXT[]`, `INTEGER[]`, ... | `postgresql.ARRAY(TEXT())`, ... | `list` |
 | `INET` | `postgresql.INET()` | `IPv4Address`, `IPv6Address` |
 | `CIDR` | `postgresql.CIDR()` | `IPv4Network`, `IPv6Network` |
-| `MACADDR`, `MONEY`, `BIT(n)`, ... | `postgresql.MACADDR()`, ... | `str` |
+| `MACADDR`, `MONEY`, `TSQUERY`, `BIT(n)`, ... | `postgresql.MACADDR()`, ... | `str` |
 | `INT4RANGE`, `TSRANGE`, ... | `postgresql.INT4RANGE()`, ... | `Range` |
 | `OID` | `postgresql.OID()` | `int` |
 | an enum type | `Enum("happy", "sad", name="mood")` | `str` |
@@ -276,7 +276,7 @@ again by `metadata.create_all`, and a value written and read back.
 | `INTEGER[][]` | `postgresql.ARRAY(INTEGER(), dimensions=2)` | `list[list[int]]` |
 | an array of a domain | `postgresql.ARRAY(postgresql.DOMAIN(...))` | any - see below |
 | `"char"`, `name` | `sql_type("\"char\"")`, `sql_type("name")` | any, `str` |
-| `xml`, `tsquery`, `jsonpath` | `sql_type("xml")`, ... | `str` |
+| `xml`, `jsonpath` (and `tsquery` before SQLAlchemy 2.1.9) | `sql_type("xml")`, ... | `str` |
 | `point`, `vector(3)`, ... | `sql_type("point")`, ... | what the driver gives |
 
 - A JSON column reads whatever the JSON holds: a `dict`, a `list`, a number or a string.

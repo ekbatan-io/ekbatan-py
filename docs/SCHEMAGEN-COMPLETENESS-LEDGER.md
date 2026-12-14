@@ -50,7 +50,7 @@ without it, no note; **wrong** = built differently, no note.
 | T4 | PG char/varchar/text, lengths, `COLLATE` | yes | pg | yes | faithful | yes | ok - its `COLLATE` reversed `EKB-0603`, see R20 |
 | T5 | PG bytea, bool, uuid, json, jsonb, inet, cidr, macaddr(8), interval (+fields, precision), tsvector, oid, regclass, citext, hstore, ranges, multiranges | yes | pg | yes | faithful | yes | ok |
 | T6 | PG bit(n), varbit(n), varbit | yes | pg | yes | faithful; record `Any` (psycopg `str`, asyncpg `BitString`, measured) | yes | ok (note kept) |
-| T7 | PG xml, tsquery, jsonpath | yes | no (warning) | `NullType` | `sql_type(...)`, faithful; record `Any`, but both drivers read `str` (measured) | yes | fixed EKB-0428: record `str` |
+| T7 | PG xml, tsquery, jsonpath | yes | no (warning) | `NullType` | `sql_type(...)`, faithful; record `Any`, but both drivers read `str` (measured) | yes | fixed EKB-0428: record `str`. SQLAlchemy 2.1.9 reflects tsquery as `TSQUERY` (EKB-0617) |
 | T8 | PG geometric (point, line, lseg, box, path, polygon, circle), pg_lsn, txid_snapshot | yes (Object) | no | `NullType` | `sql_type(...)`, faithful; record `Any` (drivers differ, measured) | yes | ok |
 | T9 | PG arrays, 1-D (of any type above, incl. enum, citext, varchar(n), numeric(p,s)) | yes | pg | yes | faithful | yes | ok |
 | T10 | PG multi-dimensional arrays `INTEGER[][]` | yes | pg: dims not reflected | dims lost | `ARRAY(INTEGER())`: DDL same (PG ignores), but record `list[int]` where both drivers read `list[list[int]]` (measured) | yes | fixed EKB-0429: dimensions read from `pg_attribute.attndims`, record nested |
