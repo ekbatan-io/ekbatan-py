@@ -189,14 +189,14 @@ def test_handling_without_enabled_stays_off(tmp_path):
 
 
 def test_the_namespace_takes_a_placeholder(tmp_path):
-    text = yaml_of({"namespace": "${SERVICE_NAMESPACE:example.default}"})
+    text = yaml_of({"namespace": "${SERVICE_NAMESPACE:-example.default}"})
 
     assert load(tmp_path, "e.yaml", text).namespace == "example.default"
     assert load(tmp_path, "e.yaml", text, {"SERVICE_NAMESPACE": "x.y"}).namespace == "x.y"
 
 
 def test_a_duration_takes_a_placeholder(tmp_path):
-    text = yaml_of({"jobs": {"polling-interval": "${POLL:PT2S}"}})
+    text = yaml_of({"jobs": {"polling-interval": "${POLL:-PT2S}"}})
 
     assert load(tmp_path, "e.yaml", text).jobs.polling_interval == timedelta(seconds=2)
 

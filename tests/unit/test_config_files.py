@@ -302,37 +302,61 @@ def test_a_variable_set_but_empty_is_used_as_given(tmp_path):
 
 
 def test_a_default_is_used_when_the_variable_is_not_set(tmp_path):
-    text = YAML.replace("pool-size: 20", "pool-size: ${POOL:7}")
+    text = YAML.replace("pool-size: 20", "pool-size: ${POOL:-7}")
 
     assert loaded(tmp_path, "e.yaml", text).groups[0].members[0].primary_config().pool_size == 7
 
 
+def test_a_default_is_used_when_the_variable_is_empty_as_in_the_shell(tmp_path):
+    text = YAML.replace("pool-size: 20", "pool-size: ${POOL:-7}")
+    layout = loaded(tmp_path, "e.yaml", text, {**ENV, "POOL": ""})
+
+    assert layout.groups[0].members[0].primary_config().pool_size == 7
+
+
 def test_a_set_variable_wins_over_the_default(tmp_path):
-    text = YAML.replace("pool-size: 20", "pool-size: ${POOL:7}")
+    text = YAML.replace("pool-size: 20", "pool-size: ${POOL:-7}")
     layout = loaded(tmp_path, "e.yaml", text, {**ENV, "POOL": "9"})
 
     assert layout.groups[0].members[0].primary_config().pool_size == 9
 
 
 def test_an_empty_default_is_allowed(tmp_path):
-    text = YAML.replace("${DB_PASSWORD}", "${NO_SUCH_VARIABLE:}")
+    text = YAML.replace("${DB_PASSWORD}", "${NO_SUCH_VARIABLE:-}")
 
     assert loaded(tmp_path, "e.yaml", text).groups[0].members[0].primary_config().password == ""
 
 
 def test_a_filled_value_is_inserted_as_is_and_never_read_again(tmp_path):
-    layout = loaded(tmp_path, "e.yaml", YAML, {"DB_HOST": "db1", "DB_PASSWORD": "a${B}%(ENV_C)s"})
+    layout = loaded(tmp_path, "e.yaml", YAML, {"DB_HOST": "db1", "DB_PASSWORD": "a${B}$$%(ENV_C)s"})
 
-    assert layout.groups[0].members[0].primary_config().password == "a${B}%(ENV_C)s"
+    assert layout.groups[0].members[0].primary_config().password == "a${B}$$%(ENV_C)s"
 
 
-def test_a_doubled_dollar_is_a_literal_placeholder_sign(tmp_path):
-    text = YAML.replace("${DB_PASSWORD}", "$${NOT_A_VARIABLE}", 1)
+@pytest.mark.parametrize(
+    ("written", "read"),
+    [
+        ("pa$$word", "pa$word"),
+        ("a $$ b", "a $ b"),
+        ("a $ b", "a $ b"),
+        ("$${VALUE}", "${VALUE}"),
+        ("$$${VALUE}", "$value"),
+        ("$$$${VALUE}", "$${VALUE}"),
+        ("${ESCAPED}", "value$$"),
+        ("${UNSET:-def$$ault}", "def$$ault"),
+        ("${UNSET:-${VALUE}}", "${VALUE}"),
+    ],
+)
+def test_a_doubled_dollar_is_one_literal_dollar(tmp_path, written, read):
+    """`$$` is one `$`, as Docker Compose and OpenTelemetry's config files read it (the cases are
+    the OpenTelemetry spec's own). A filled-in value is never read again, so a `$$` in a
+    variable's value stays two; a default is plain text, so `${A:-${B}}` does not nest."""
+    text = YAML.replace("${DB_PASSWORD}", f'"{written}"', 1)
+    environ = {**ENV, "VALUE": "value", "ESCAPED": "value$$"}
 
-    assert (
-        loaded(tmp_path, "e.yaml", text).groups[0].members[0].primary_config().password
-        == "${NOT_A_VARIABLE}"
-    )
+    password = loaded(tmp_path, "e.yaml", text, environ).groups[0].members[0].primary_config()
+
+    assert password.password == read
 
 
 def _properties_of(layout):
@@ -343,7 +367,7 @@ def _properties_of(layout):
     ("written", "value", "read"),
     [
         ("connect_timeout: ${T}", "10", 10),
-        ("connect_timeout: ${T:10}", None, 10),
+        ("connect_timeout: ${T:-10}", None, 10),
         ("verify: ${T}", "true", True),
         ("ratio: ${T}", "0.5", 0.5),
         ("application_name: ${T}", "wallet", "wallet"),
@@ -403,10 +427,39 @@ def test_the_ini_style_in_yaml_is_refused_with_a_hint(tmp_path):
     assert "'%(ENV_...)s' is the INI style" in message
 
 
-def test_a_broken_placeholder_is_refused(tmp_path):
-    assert "not a placeholder" in refused(
-        tmp_path, "e.yaml", YAML.replace("${DB_PASSWORD}", "${bad name}", 1)
+def test_an_unclosed_placeholder_is_refused(tmp_path):
+    assert "a '${' with no closing '}'" in refused(
+        tmp_path, "e.yaml", YAML.replace("${DB_PASSWORD}", '"${DB_PASSWORD"', 1)
     )
+
+
+def test_springs_form_and_the_other_forms_are_refused_without_showing_the_default(tmp_path):
+    """Spring's `${NAME:default}`, the shell's other forms and a name that is not one are refused
+    by the key's path, naming the variable but never the default, which may be a secret."""
+
+    def refused_for(placeholder: str) -> str:
+        message = refused(tmp_path, "e.yaml", YAML.replace("${DB_PASSWORD}", f'"{placeholder}"', 1))
+        assert "Default-Secret-1" not in message, message
+        return message
+
+    spring = refused_for("${DB_PASSWORD:Default-Secret-1}")
+    assert (
+        "primary-config.password: ${DB_PASSWORD:...} is Spring's form, which is not read here: "
+        "write ${DB_PASSWORD:-...}" in spring
+    ), spring
+    for placeholder in (
+        "${DB_PASSWORD-Default-Secret-1}",
+        "${DB_PASSWORD:?Default-Secret-1}",
+        "${DB_PASSWORD:+Default-Secret-1}",
+        "${DB_PASSWORD:=Default-Secret-1}",
+        "${DB_PASSWORD.Default-Secret-1}",
+        "${DB_PASSWORD Default-Secret-1}",
+    ):
+        message = refused_for(placeholder)
+        assert "${DB_PASSWORD...} is a form not read here" in message, message
+    for placeholder in ("${1DB:-Default-Secret-1}", "${:-Default-Secret-1}", "${}"):
+        message = refused_for(placeholder)
+        assert "a placeholder's name is letters, digits and _" in message, message
 
 
 # -- INI -------------------------------------------------------------------------------------

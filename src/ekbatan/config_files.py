@@ -24,19 +24,21 @@ under ``ekbatan`` that means nothing. Durations there are ISO-8601 text, as Java
 
 **Environment variables** use each format's own style:
 
-- YAML, TOML and JSON: ``${DB_PASSWORD}``, or ``${DB_PORT:5432}`` with a default - Spring's
-  syntax. ``$${`` is a literal ``${``.
+- YAML, TOML and JSON: ``${DB_PASSWORD}``, or ``${DB_PORT:-5432}`` with a default - the shell's
+  form, as Docker Compose reads it. ``$$`` is one literal ``$``. Spring's ``${DB_PORT:5432}``, the
+  shell's other forms and a name that is not letters, digits and ``_`` are refused.
 - INI: ``%(ENV_DB_PASSWORD)s`` - Supervisor's convention. ``%(name)s`` keeps INI's meaning, another
   key in the same section, and ``%%`` is a literal ``%``.
 
-A variable that is not set and has no default stops the load, naming the variable; one that is
-set but empty is used as given. A filled-in value is inserted as it is and never read again.
+A variable that is not set and has no default stops the load, naming the variable. A default is
+used when the variable is not set or is empty, as in the shell; ``${NAME}`` alone keeps an empty
+value. A filled-in value is inserted as it is and never read again.
 
 **Types.** YAML, TOML and JSON say what each value is. INI says nothing, so the datasource's own
 keys are turned into their declared types (``pool_size = 20`` is the number 20), and inside
 ``data-source-properties`` a quoted value is text while an unquoted number or ``true``/``false``
 becomes one. A value filled in from an environment variable follows the same rule there: written
-without quotes in YAML or INI (``connect_timeout: ${T:10}``, ``connect_timeout = %(ENV_T)s``) a
+without quotes in YAML or INI (``connect_timeout: ${T:-10}``, ``connect_timeout = %(ENV_T)s``) a
 number or ``true``/``false`` is typed, and written in quotes it stays text - as ``10`` and
 ``"10"`` differ in YAML itself. TOML and JSON allow a placeholder only inside a quoted string, so
 there it is always text.
@@ -246,9 +248,12 @@ def _read_structured(kind: str, text: str, name: str) -> Any:
         ) from None
 
 
-#: `${NAME}` or `${NAME:default}`, and `$${` for a literal `${`.
-_DOLLAR = re.compile(r"\$\$\{|\$\{([^}:]*)(?::([^}]*))?\}|\$\{")
-_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
+#: `$$` for one literal `$`, then `${...}` - `${NAME}` or `${NAME:-default}` - and an unclosed `${`.
+_DOLLAR = re.compile(r"\$\$|\$\{([^}]*)\}|\$\{")
+#: The name at the start of a placeholder, and what makes one: the shell's rule, as Docker Compose
+#: and OpenTelemetry's config files have it.
+_NAME_CHARS = re.compile(r"[A-Za-z0-9_]*")
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _INI_ENV = re.compile(r"%\(ENV_")
 
 
@@ -265,22 +270,51 @@ def _fill(node: Any, path: str, variables: _Lookup) -> Any:
             f"{path}: '%(ENV_...)s' is the INI style; in this file an environment variable is "
             "written '${NAME}'"
         )
-    if "${" not in node:
+    if "${" not in node and "$$" not in node:
         return node
 
     def one(match: re.Match[str]) -> str:
-        if match.group(0) == "$${":
-            return "${"
-        name, default = match.group(1), match.group(2)
-        if name is None or not _ENV_NAME.fullmatch(name):
-            raise ValidationError(f"{path}: a '${{' that is not a placeholder like ${{NAME}}")
+        if match.group(0) == "$$":
+            return "$"
+        inner = match.group(1)
+        if inner is None:
+            raise ValidationError(f"{path}: a '${{' with no closing '}}'")
+        start = _NAME_CHARS.match(inner)
+        name = start.group(0) if start else ""
+        form = inner[len(name) :]
+        # No message shows the default: it can be a development password.
+        if not _ENV_NAME.fullmatch(name):
+            raise ValidationError(
+                f"{path}: a placeholder's name is letters, digits and _, starting with a letter or "
+                "_: write ${NAME}, or ${NAME:-default} for a value to use when NAME is unset or "
+                "empty"
+            )
+        default: str | None
+        if form.startswith(":-"):
+            default = form[2:]
+        elif not form:
+            default = None
+        elif form.startswith(":") and not form.startswith((":?", ":+", ":=")):
+            raise ValidationError(
+                f"{path}: ${{{name}:...}} is Spring's form, which is not read here: write "
+                f"${{{name}:-...}} for a value to use when {name} is unset or empty, as the shell "
+                "and Docker Compose read it"
+            )
+        else:
+            raise ValidationError(
+                f"{path}: ${{{name}...}} is a form not read here: a placeholder is ${{{name}}}, or "
+                f"${{{name}:-default}} for a value to use when {name} is unset or empty"
+            )
         found = variables(name)
-        if found is not None:
+        # As in the shell, `:-` takes the default for an empty variable too; `${NAME}` alone keeps
+        # an empty value.
+        if found is not None and not (found == "" and default is not None):
             return found
         if default is not None:
             return default
         raise ValidationError(
-            f"{path}: environment variable {name!r} is not set, and the placeholder has no default"
+            f"{path}: environment variable {name!r} is not set, and the placeholder has no default "
+            f"(${{{name}:-default}})"
         )
 
     # Typed by the quote rule only when the YAML string was written without quotes; TOML and
