@@ -1744,3 +1744,34 @@ environment variables override fields by name; OmegaConf (43M) writes `${oc.env:
 pyyaml-env-tag (17M) `!ENV [X, x]`; piny (18K) the shell's form; pyaml-env (155K) is the one
 library found with Spring's; and the standard library's configparser reads `${a:b}` as option
 `b` of section `a`.
+
+## Release 0.2.2: the open pull requests and the dependency report (EKB-0613-)
+
+The user's request on 2026-12-14: handle the open pull requests and issues of ekbatan-py, then
+release 0.2.2. Pull request #2 (setup-uv 10.4.0) is EKB-0613, #3 (the website's Astro packages)
+is EKB-0614, the dependency report (issue #1) is EKB-0615, the version EKB-0616.
+
+1. **The pull requests are applied as commits on main, not merged on GitHub.** Nothing is pushed
+   without the user's yes, and the release stays one line of `EKB` commits. Dependabot closes its
+   pull requests once main carries the same versions. Not taken: merging them on GitHub.
+2. **Both lock files moved to what is 14 days old (`uv lock --upgrade`).** That takes in every
+   update the report listed, among them opentelemetry-api 1.45.2, which fixes GHSA-mf5v-w3w3-f6cg.
+   fastavro 1.14.0 and protobuf 7.37.0 (optional extras) are younger than 14 days and wait.
+   Two new transitive packages came in: python-dateutil 4.0.0 (from croniter, 2.9.0 before) and
+   lazy-importer 0.1.0 (from importlib-metadata 10.2.0, from yoyo), published from Paul
+   Ganssle's own GitHub repository.
+3. **croniter's floor is now 7.0** (was 6.0). croniter 7.0 changed what some valid patterns mean
+   (`0 59/15 * * * *` is minute 59 of each hour, not every 15 minutes), and fresh installs
+   already got 7.0. A twin run of the four styles handed to croniter against Java's cron-utils
+   9.2.1: of 272 edge cases, 224 match Java on croniter 7 and 116 on croniter 6, and none that
+   matched on 6 fails on 7. With a 6.0 floor, the same pattern would run at different times
+   depending on which croniter a user has. The cases still different are Dracula bug 15. Not
+   taken: keeping 6.0, or capping below 7.
+4. **opentelemetry-api's floor stays 1.27.** The flaw is in `TraceContextTextMapPropagator.extract()`,
+   which ekbatan never calls: it only makes spans and metrics through `opentelemetry.trace` and
+   `opentelemetry.metrics`. An application's own resolver takes 1.45.2 anyway, and a floor of
+   1.45.2 would force the application's whole OpenTelemetry set (the SDK pins the API exactly)
+   to move with it. Not taken: a 1.45.2 floor.
+5. **Version 0.2.2 for both packages**, as the user asked, with `ekbatan-py-db-scheduler~=0.2.2`.
+   The placeholder change (EKB-0610-) refuses config files written with Spring's
+   `${NAME:default}`, which 0.2.1 read; strict semver for a 0.x library would make that 0.3.0.
