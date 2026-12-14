@@ -52,7 +52,7 @@ of the action that produced it.
 - **`api.py`** - the HTTP layer, and nothing else.
 - **`ekbatan.yaml`** - the shard layout, in the same keys as Java's `application.yml`: per member,
   `primaryConfig` for requests, `jobsConfig` for the scheduler and `lockConfig` for the lock, and `handlersConfig` for the async handler. The
-  urls and the login are `${NAME:default}` placeholders, so the file runs as it is against the
+  urls and the login are `${NAME:-default}` placeholders, so the file runs as it is against the
   servers in `compose.yaml`.
 
 ## What is async, and what is not

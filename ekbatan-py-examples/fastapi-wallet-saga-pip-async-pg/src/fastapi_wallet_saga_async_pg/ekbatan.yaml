@@ -1,7 +1,7 @@
 # The service's Ekbatan settings: the database, the namespace, the jobs and the event handling.
 # Read by `app.build` through `ekbatan.config_files.load_ekbatan_config`.
 #
-# One database. `${NAME:default}` is an environment variable with a default, so the file runs as
+# One database. `${NAME:-default}` is an environment variable with a default, so the file runs as
 # it is against the server in compose.yaml; the test fills them from its container.
 ekbatan:
   namespace: example.wallet.saga
@@ -24,10 +24,10 @@ ekbatan:
                 dataSourceProperties:
                   application_name: wallet-service
                   options: -c TimeZone=UTC
-                url: ${WALLET_DATABASE_URL:postgresql+psycopg://localhost:5432/wallet}
+                url: ${WALLET_DATABASE_URL:-postgresql+psycopg://localhost:5432/wallet}
                 # The login lives here, never in the url - a url is logged and repeated.
-                username: ${WALLET_DATABASE_USERNAME:ekbatan}
-                password: ${WALLET_DATABASE_PASSWORD:ekbatan}
+                username: ${WALLET_DATABASE_USERNAME:-ekbatan}
+                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
                 poolSize: 10
                 poolTimeout: 5
               # The event handlers', async, on dispatch's handler loop and nowhere else.
@@ -35,25 +35,25 @@ ekbatan:
                 dataSourceProperties:
                   application_name: wallet-handlers
                   options: -c TimeZone=UTC
-                url: ${WALLET_DATABASE_URL:postgresql+psycopg://localhost:5432/wallet}
-                username: ${WALLET_DATABASE_USERNAME:ekbatan}
-                password: ${WALLET_DATABASE_PASSWORD:ekbatan}
+                url: ${WALLET_DATABASE_URL:-postgresql+psycopg://localhost:5432/wallet}
+                username: ${WALLET_DATABASE_USERNAME:-ekbatan}
+                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
                 poolSize: 5
               # The scheduler's own pool, which the fan-out and handling jobs run on.
               jobsConfig:
                 dataSourceProperties:
                   options: -c TimeZone=UTC
-                url: ${WALLET_DATABASE_URL:postgresql+psycopg://localhost:5432/wallet}
-                username: ${WALLET_DATABASE_USERNAME:ekbatan}
-                password: ${WALLET_DATABASE_PASSWORD:ekbatan}
+                url: ${WALLET_DATABASE_URL:-postgresql+psycopg://localhost:5432/wallet}
+                username: ${WALLET_DATABASE_USERNAME:-ekbatan}
+                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
                 poolSize: 8
               # Held lock leases - the deposit's. One connection per lease held at once.
               lockConfig:
                 dataSourceProperties:
                   options: -c TimeZone=UTC
-                url: ${WALLET_DATABASE_URL:postgresql+psycopg://localhost:5432/wallet}
-                username: ${WALLET_DATABASE_USERNAME:ekbatan}
-                password: ${WALLET_DATABASE_PASSWORD:ekbatan}
+                url: ${WALLET_DATABASE_URL:-postgresql+psycopg://localhost:5432/wallet}
+                username: ${WALLET_DATABASE_USERNAME:-ekbatan}
+                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
                 poolSize: 5
 
   # Every step of the saga but the first is started by an in-process event handler picking up

@@ -1,7 +1,7 @@
 # The service's Ekbatan settings: the shard layout, the namespace, the jobs and the event
 # handling. Read by `app.build` through `ekbatan.config_files.load_ekbatan_config`.
 #
-# Two shards, global and mexico, each its own database on its own server. `${NAME:default}` is an
+# Two shards, global and mexico, each its own database on its own server. `${NAME:-default}` is an
 # environment variable with a default, so the file runs as it is against the servers in
 # compose.yaml and the same file runs anywhere else with the variables set. The tests fill them
 # from their containers.
@@ -28,10 +28,10 @@ ekbatan:
                 dataSourceProperties:
                   application_name: wallet-service
                   options: -c TimeZone=UTC
-                url: ${WALLET_GLOBAL_URL:postgresql+psycopg://localhost:5432/wallet_global}
+                url: ${WALLET_GLOBAL_URL:-postgresql+psycopg://localhost:5432/wallet_global}
                 # The login lives here, never in the url - a url is logged and repeated.
-                username: ${WALLET_DATABASE_USERNAME:ekbatan}
-                password: ${WALLET_DATABASE_PASSWORD:ekbatan}
+                username: ${WALLET_DATABASE_USERNAME:-ekbatan}
+                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
                 poolSize: 10
                 poolTimeout: 5
               # The scheduler. At least twice the job worker threads: a job body holding the last
@@ -40,18 +40,18 @@ ekbatan:
                 # Every session in UTC, as the columns hold UTC wall-clock time.
                 dataSourceProperties:
                   options: -c TimeZone=UTC
-                url: ${WALLET_GLOBAL_URL:postgresql+psycopg://localhost:5432/wallet_global}
-                username: ${WALLET_DATABASE_USERNAME:ekbatan}
-                password: ${WALLET_DATABASE_PASSWORD:ekbatan}
+                url: ${WALLET_GLOBAL_URL:-postgresql+psycopg://localhost:5432/wallet_global}
+                username: ${WALLET_DATABASE_USERNAME:-ekbatan}
+                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
                 poolSize: 8
               # Held lock leases. One connection per lease that can be held at once.
               lockConfig:
                 # Every session in UTC, as the columns hold UTC wall-clock time.
                 dataSourceProperties:
                   options: -c TimeZone=UTC
-                url: ${WALLET_GLOBAL_URL:postgresql+psycopg://localhost:5432/wallet_global}
-                username: ${WALLET_DATABASE_USERNAME:ekbatan}
-                password: ${WALLET_DATABASE_PASSWORD:ekbatan}
+                url: ${WALLET_GLOBAL_URL:-postgresql+psycopg://localhost:5432/wallet_global}
+                username: ${WALLET_DATABASE_USERNAME:-ekbatan}
+                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
                 poolSize: 5
       - group: 1
         name: mexico
@@ -69,10 +69,10 @@ ekbatan:
                 dataSourceProperties:
                   application_name: wallet-service
                   options: -c TimeZone=UTC
-                url: ${WALLET_MEXICO_URL:postgresql+psycopg://localhost:5433/wallet_mexico}
+                url: ${WALLET_MEXICO_URL:-postgresql+psycopg://localhost:5433/wallet_mexico}
                 # The login lives here, never in the url - a url is logged and repeated.
-                username: ${WALLET_DATABASE_USERNAME:ekbatan}
-                password: ${WALLET_DATABASE_PASSWORD:ekbatan}
+                username: ${WALLET_DATABASE_USERNAME:-ekbatan}
+                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
                 poolSize: 10
                 poolTimeout: 5
               # The scheduler. At least twice the job worker threads: a job body holding the last
@@ -81,18 +81,18 @@ ekbatan:
                 # Every session in UTC, as the columns hold UTC wall-clock time.
                 dataSourceProperties:
                   options: -c TimeZone=UTC
-                url: ${WALLET_MEXICO_URL:postgresql+psycopg://localhost:5433/wallet_mexico}
-                username: ${WALLET_DATABASE_USERNAME:ekbatan}
-                password: ${WALLET_DATABASE_PASSWORD:ekbatan}
+                url: ${WALLET_MEXICO_URL:-postgresql+psycopg://localhost:5433/wallet_mexico}
+                username: ${WALLET_DATABASE_USERNAME:-ekbatan}
+                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
                 poolSize: 8
               # Held lock leases. One connection per lease that can be held at once.
               lockConfig:
                 # Every session in UTC, as the columns hold UTC wall-clock time.
                 dataSourceProperties:
                   options: -c TimeZone=UTC
-                url: ${WALLET_MEXICO_URL:postgresql+psycopg://localhost:5433/wallet_mexico}
-                username: ${WALLET_DATABASE_USERNAME:ekbatan}
-                password: ${WALLET_DATABASE_PASSWORD:ekbatan}
+                url: ${WALLET_MEXICO_URL:-postgresql+psycopg://localhost:5433/wallet_mexico}
+                username: ${WALLET_DATABASE_USERNAME:-ekbatan}
+                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
                 poolSize: 5
 
   local-event-handler:
