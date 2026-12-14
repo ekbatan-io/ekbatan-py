@@ -142,18 +142,18 @@ primaryConfig:                     # requests, on ekbatan.aio
   dataSourceProperties:
     application_name: wallet-service
     options: -c TimeZone=UTC
-  url: ${WALLET_DATABASE_URL:postgresql+psycopg://localhost:5432/wallet}
+  url: ${WALLET_DATABASE_URL:-postgresql+psycopg://localhost:5432/wallet}
   poolSize: 10
   poolTimeout: 5
 handlersConfig:                    # the event handler, on its handler loop
   dataSourceProperties:
     options: -c TimeZone=UTC
-  url: ${WALLET_DATABASE_URL:postgresql+psycopg://localhost:5432/wallet}
+  url: ${WALLET_DATABASE_URL:-postgresql+psycopg://localhost:5432/wallet}
   poolSize: 5
 lockConfig:                        # held lock leases, one connection each
   dataSourceProperties:
     options: -c TimeZone=UTC
-  url: ${WALLET_DATABASE_URL:postgresql+psycopg://localhost:5432/wallet}
+  url: ${WALLET_DATABASE_URL:-postgresql+psycopg://localhost:5432/wallet}
   poolSize: 5
 ```
 

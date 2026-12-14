@@ -177,10 +177,10 @@ ekbatan:
             name: global
             configs:
               primaryConfig:
-                url: ${WALLET_DATABASE_URL:postgresql+psycopg://localhost:5432/wallet}
+                url: ${WALLET_DATABASE_URL:-postgresql+psycopg://localhost:5432/wallet}
                 # The login lives here, never in the url - a url is logged and repeated.
-                username: ${WALLET_DATABASE_USERNAME:ekbatan}
-                password: ${WALLET_DATABASE_PASSWORD:ekbatan}
+                username: ${WALLET_DATABASE_USERNAME:-ekbatan}
+                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
                 poolSize: 10
                 poolTimeout: 5      # past this, a waiting request fails: a 503
               jobsConfig:   # the same url and login
@@ -208,10 +208,10 @@ ekbatan:
             configs:
               # The url names the sync driver; the async side connects with asyncpg.
               primaryConfig:
-                url: ${WALLET_DATABASE_URL:postgresql+psycopg://localhost:5432/wallet}
+                url: ${WALLET_DATABASE_URL:-postgresql+psycopg://localhost:5432/wallet}
                 # The login lives here, never in the url - a url is logged and repeated.
-                username: ${WALLET_DATABASE_USERNAME:ekbatan}
-                password: ${WALLET_DATABASE_PASSWORD:ekbatan}
+                username: ${WALLET_DATABASE_USERNAME:-ekbatan}
+                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
                 poolSize: 10
                 poolTimeout: 5      # past this, a waiting request fails: a 503
               handlersConfig:  # the same url and login - the async handler's own pool
@@ -225,7 +225,7 @@ ekbatan:
       enabled: true
 ```
 
-The url and the login are `${NAME:default}` placeholders. Each is read from an environment
+The url and the login are `${NAME:-default}` placeholders. Each is read from an environment
 variable, and the value after the colon is used when the variable is not set. So one file works
 everywhere, and the example runs against a local database with no setup. Settings that belong to
 this service, not to Ekbatan, go in a small `Settings` class:

@@ -1,5 +1,5 @@
 # The service's Ekbatan settings: the database, the namespace and the handling switch.
-# `${WALLET_DATABASE_URL:...}` is an environment variable with a default; the script points it at
+# `${WALLET_DATABASE_URL:-...}` is an environment variable with a default; the script points it at
 # a file in a temporary directory. SQLite has no login, so none is given.
 ekbatan:
   namespace: example.wallet
@@ -15,7 +15,7 @@ ekbatan:
             name: default
             configs:
               primaryConfig:
-                url: ${WALLET_DATABASE_URL:sqlite:///wallet.db}
+                url: ${WALLET_DATABASE_URL:-sqlite:///wallet.db}
 
   local-event-handler:
     handling:

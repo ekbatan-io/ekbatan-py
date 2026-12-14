@@ -68,6 +68,7 @@ whatever is decided about the rest.
 | 17 | Unknown keys under `ekbatan` are refused; Spring ignores them | choice | yes | L | C |
 | 18 | SQLite is accepted | choice | yes | L | C |
 | 19 | Extra layout checks: a shard twice, an unconfigured default shard | choice | yes | L | C |
+| 97 | Placeholders are the shell's `${NAME:-default}`: Spring's `${NAME:default}` is refused, with a message saying to write the shell's; the default is used for an empty variable too; `$$` is one literal `$` **Settled by the user (2026-12-14)**: the form Python's tools and Docker Compose use; read as Spring reads it, `${DB_PASSWORD:-}` gave the password `-` with no error (`EKB-0610`, see [DECISIONS-TO-REVIEW.md](DECISIONS-TO-REVIEW.md)) | choice | no | L | C |
 
 ### Build, install and tooling
 

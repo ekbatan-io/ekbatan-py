@@ -1846,7 +1846,7 @@ refused with a message saying where each goes. Where this port differs, and why:
 
 ## Config files (`EKB-0240`)
 
-> **chosen** - decided with the user on 2026-10-11: no config library, Python's own readers plus PyYAML, each format with its own placeholder style. [DECISIONS-TO-REVIEW.md](docs/DECISIONS-TO-REVIEW.md)
+> **chosen** - decided with the user on 2026-10-11: no config library, Python's own readers plus PyYAML, each format with its own placeholder style; on 2026-12-14, the shell's `${NAME:-default}` for YAML, TOML and JSON. [DECISIONS-TO-REVIEW.md](docs/DECISIONS-TO-REVIEW.md)
 
 Java binds the layout through each DI framework - Spring, Quarkus, Micronaut - and gets their
 placeholder handling with it. This port has no such framework, so `ekbatan.config_files` reads the
@@ -1855,8 +1855,10 @@ file itself. The layout and its keys are Java's; where it differs:
 | Java | here | why |
 | --- | --- | --- |
 | YAML and `.properties`, through the DI framework | YAML, TOML, JSON and INI, read directly | the formats Python projects use; Python's own readers plus PyYAML |
-| `${DB_PASSWORD}`, `${DB_PORT:5432}` | the same in YAML, TOML and JSON; `%(ENV_DB_PASSWORD)s` in INI | INI's own `%(...)s` style, as Supervisor uses it; INI has no default syntax |
+| `${DB_PASSWORD}`, `${DB_PORT:5432}` (Spring's form) | `${DB_PASSWORD}`, `${DB_PORT:-5432}` (the shell's) in YAML, TOML and JSON; Spring's is refused with a message naming the shell's; `%(ENV_DB_PASSWORD)s` in INI | the form Python's tools and Docker Compose use: read as Spring reads it, `${DB_PASSWORD:-}` gave the password `-` with no error. INI's own `%(...)s` style, as Supervisor uses it, has no default syntax |
 | a missing variable fails startup | the same | Spring's fail-fast |
+| an empty variable is used as it is | the same for `${NAME}`; `${NAME:-default}` takes the default | the shell's rule for `:-` |
+| `\${` is a literal `${` | `$$` is one literal `$` | the shell's and Compose's escape |
 | `jdbc-url` | `url` | a SQLAlchemy url |
 | datasource keys `maximum-pool-size`, ... | `pool-size`, ... (`pool_size` too) | the Python pool's own knobs |
 | values typed by Jackson | INI text typed by the declared field; in `data-source-properties` by the quote rule | INI holds only text |

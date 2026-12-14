@@ -1,5 +1,5 @@
 # The service's Ekbatan settings: the database, the namespace, the jobs and the event handling.
-# `${NAME:default}` is an environment variable with a default, so the file runs as it is against
+# `${NAME:-default}` is an environment variable with a default, so the file runs as it is against
 # the container in step 2, and anywhere else with the variables set.
 ekbatan:
   namespace: example.wallet
@@ -18,18 +18,18 @@ ekbatan:
               primaryConfig:
                 dataSourceProperties:
                   init_command: SET time_zone = '+00:00'
-                url: ${WALLET_DATABASE_URL:mysql+pymysql://localhost:3306/wallet}
+                url: ${WALLET_DATABASE_URL:-mysql+pymysql://localhost:3306/wallet}
                 # The login lives here, never in the url - a url is logged and repeated.
-                username: ${WALLET_DATABASE_USERNAME:root}
-                password: ${WALLET_DATABASE_PASSWORD:ekbatan}
+                username: ${WALLET_DATABASE_USERNAME:-root}
+                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
                 poolSize: 10
               # The scheduler. At least twice its worker threads.
               jobsConfig:
                 dataSourceProperties:
                   init_command: SET time_zone = '+00:00'
-                url: ${WALLET_DATABASE_URL:mysql+pymysql://localhost:3306/wallet}
-                username: ${WALLET_DATABASE_USERNAME:root}
-                password: ${WALLET_DATABASE_PASSWORD:ekbatan}
+                url: ${WALLET_DATABASE_URL:-mysql+pymysql://localhost:3306/wallet}
+                username: ${WALLET_DATABASE_USERNAME:-root}
+                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
                 poolSize: 8
 
   local-event-handler:

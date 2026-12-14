@@ -242,11 +242,11 @@ building it are below the first rows.
 | --- | --- | --- |
 | No config library: `tomllib`, `json`, `configparser`, and PyYAML for YAML | only option covering every format with placeholders; libraries compared by running them | the user |
 | PyYAML is a normal dependency | YAML just works | the user |
-| `${NAME}` / `${NAME:default}` in YAML, TOML, JSON; `%(ENV_NAME)s` in INI | each format's own style; Spring's and Supervisor's | the user |
-| a missing variable with no default fails; one set but empty is used | Spring's behaviour; an empty password is valid | the user |
+| `${NAME}` / `${NAME:default}` in YAML, TOML, JSON; `%(ENV_NAME)s` in INI | each format's own style; Spring's and Supervisor's | the user; for YAML, TOML and JSON overturned on 2026-12-14 ("Placeholders in the shell's form") |
+| a missing variable with no default fails; one set but empty is used | Spring's behaviour; an empty password is valid | the user; the empty rule overturned on 2026-12-14 for `${NAME:-default}` ("Placeholders in the shell's form") |
 | INI typing: declared types for the datasource's keys, the quote rule in `data-source-properties` | no driver-specific knowledge needed | the user |
 | a value filled from an environment variable is text in `data-source-properties` | the main use is secrets; a password like `1234` must not become a number | built |
-| `$${` is a literal `${` in YAML, TOML, JSON | a way to write one at all | built |
+| `$${` is a literal `${` in YAML, TOML, JSON | a way to write one at all | built; overturned on 2026-12-14: `$$` is one `$` ("Placeholders in the shell's form") |
 | the other format's placeholder style is refused with a hint | `${X}` in INI would otherwise be a literal password | built |
 | unknown keys under `ekbatan.sharding` are refused, also in INI - so a helper key for `%(name)s` must be an existing key | a typo should not pass silently | built |
 | INI's `[DEFAULT]` section is not copied into other sections | its keys would otherwise appear as settings everywhere | built |
@@ -265,7 +265,7 @@ Asked by the user on 2026-10-11: every example on a config file, as close to Jav
 | durations: ISO-8601 only, Java's `Duration.parse` grammar; a bare number refused | what Java's examples write and its binder accepts; compared with `Duration.parse` on 20 inputs | built |
 | namespace default `default` | Java's `@DefaultValue("default")` | built |
 | every example's file is YAML, keys spelled as the Java examples spell them (`defaultShard`, `primaryConfig`, `dataSourceProperties`, `poolSize`) | parity; the other formats are covered by the unit tests | built |
-| url and login in the examples are `${NAME:default}` placeholders; Java's examples write the values | one file runs locally as it is, and the test fills it from its container, as Spring tests override properties | built |
+| url and login in the examples are `${NAME:default}` placeholders (`${NAME:-default}` since 2026-12-14); Java's examples write the values | one file runs locally as it is, and the test fills it from its container, as Spring tests override properties | built |
 | MySQL/MariaDB examples set `init_command: SET SESSION innodb_lock_wait_timeout=10` | PyMySQL's counterpart of the Java examples' `sessionVariables`; the test reads it back | built |
 | the saga example runs on the fan-out and handling jobs, `handling.enabled: true` in its file; manual `deliver_pending_events` and `POST /transfers/deliver` removed | as Java's saga example; driving the pipeline by hand showed a path no service uses | the user |
 | the saga test shares one running service across the module, and waits up to 15 s for the saga to settle | as Java's one application context and `await().atMost(15s)`; a service per test waited out db-scheduler's 10 s poll each time | built |
@@ -1701,3 +1701,46 @@ anyway, and the docs say how to make a large batch all or nothing.
 | **The version check runs once, after every piece; outside a transaction the rows that matched stay written** | what Java's one statement does; the error names the whole batch | check each piece and stop at the first short one |
 | **The columns are checked across the whole batch, not per piece** | a batch is refused for exactly what one statement would be refused for | check each piece |
 | **0.2.1, a patch, for both packages** | a fix: a batch update past the limit used to be refused; the two packages have always moved together | 0.3.0 |
+
+## Placeholders in the shell's form (EKB-0610-)
+
+The user's decision on 2026-12-14. The Rust port had just moved to the shell's form, after a run
+showed its Spring-form reader loading `${DB_PASSWORD:-}` as the password `-` with no error, and
+the user asked for the best practice in Rust and in Python to be checked before pushing. The
+same run here: with the variables unset, `${NS:-wallet}` loaded the namespace `-wallet` and
+`${PW:-}` the password `-`, with no error. Asked whether the shell's form was the suggestion for
+Python too, the user said "yes do it". Code and tests in EKB-0610, the examples in EKB-0611,
+docs, website and these records in EKB-0612.
+
+1. **Only `${NAME}` and `${NAME:-default}` in YAML, TOML and JSON**, the forms shell scripts,
+   Docker Compose and OpenTelemetry's config files use. Spring's `${NAME:default}` is refused,
+   with a message saying to write `${NAME:-default}`: read as before, a file mixing the two would
+   silently get defaults starting with `-`. Not taken: reading both forms.
+2. **The default is used when the variable is unset or empty**, as `:-` means in the shell,
+   Compose and OpenTelemetry's spec. `${NAME}` alone keeps an empty value, so an empty password
+   still works. python-dotenv, the most-used Python tool with this form, takes the default only
+   for an unset variable (run, 1.2.4); the shell's rule is kept, so both ports read a file alike.
+   Not taken: Spring's rule, where an empty variable wins over the default.
+3. **An unset `${NAME}` without a default still stops the load**, naming the variable. Compose
+   and OpenTelemetry's spec give the empty string; Vector, shellexpand and OpenTelemetry's own
+   Python SDK stop. Not taken: the empty string.
+4. **A name is letters, digits and `_`, starting with a letter or `_`**: the shell's, Compose's
+   and OpenTelemetry's rule. Before, `.` and `-` were allowed too; `-` cannot be, since `${A-B}`
+   is the shell's unset-only form. The shell's other forms (`${NAME-x}`, `${NAME:?x}`,
+   `${NAME:+x}`, `${NAME:=x}`) are refused, naming the two forms read. Not taken: reading them.
+5. **`$$` is one literal `$`**, as in Compose and OpenTelemetry's config files (before, only
+   `$${` meant `${`). A variable's filled-in value is never read again, so a `$$` there stays two,
+   and a default is plain text, so `${A:-${B}}` does not nest as in Compose. Not taken: `$${`
+   alone.
+6. **No message shows the default**, only the variable's name and `...`: a default can be a
+   development password.
+7. **INI is unchanged**: `%(ENV_NAME)s`, its own style, which has no default.
+8. **Java is unchanged**: its DI frameworks read Spring's form. Recorded in `DIVERGENCE.md`
+   ("Config files") and as Dracula 97.
+
+Checked on 2026-12-14, for Python: python-dotenv (803M downloads a month) reads `${X:-x}` in
+`.env` files and leaves Spring's form as text; pydantic-settings (554M) has no placeholders,
+environment variables override fields by name; OmegaConf (43M) writes `${oc.env:X,x}`; MkDocs'
+pyyaml-env-tag (17M) `!ENV [X, x]`; piny (18K) the shell's form; pyaml-env (155K) is the one
+library found with Spring's; and the standard library's configparser reads `${a:b}` as option
+`b` of section `a`.

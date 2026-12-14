@@ -220,9 +220,20 @@ Each format uses its own style:
 
 | Format | Placeholder | With a default |
 |---|---|---|
-| YAML, TOML, JSON | `${DB_PASSWORD}` | `${DB_PORT:5432}`; `${DB_PASSWORD:}` for an empty one |
+| YAML, TOML, JSON | `${DB_PASSWORD}` | `${DB_PORT:-5432}`; `${DB_PASSWORD:-}` for an empty one |
 | INI | `%(ENV_DB_PASSWORD)s` - Supervisor's convention | none - INI's syntax has no default |
 
+- **YAML, TOML and JSON use the shell's form**, as Docker Compose reads it. The default is used
+  when the variable is not set or is empty, as in the shell. `${DB_PASSWORD}` alone keeps an
+  empty value, so an empty password is a valid one.
+- **Only these forms.** Spring's `${NAME:default}` is refused, with a message saying to write
+  `${NAME:-default}`. So are the shell's other forms (`${NAME-x}`, `${NAME:-?x}`, `${NAME:-+x}`,
+  `${NAME:-=x}`) and a name that is not letters, digits and `_`. No message shows the default,
+  which may be a password.
+- **A default that starts with `-`** keeps it after the `:-`, as in the shell:
+  `${PG_OPTIONS:--c statement_timeout=5000}`.
+- **A default is plain text.** `${A:-${B}}` does not nest as in Docker Compose: with `A` unset it
+  gives the text `${B}`.
 - **Each variable is read by its name, as its placeholder is filled in.** The loader never holds
   the whole environment, so nothing it raises or keeps can show another variable's value, a
   password among them. To look variables up in a mapping of your own instead, pass `environ=` to
@@ -230,11 +241,11 @@ Each format uses its own style:
   name at a time.
 - **A variable that is not set, with no default, stops the load**, naming the variable. Nothing
   quietly becomes the empty string.
-- **A variable that is set but empty is used as given**: an empty password is a valid one.
-- **A filled-in value is inserted as it is** and never read again, so a password holding `%` or `$`
-  works.
+- **A filled-in value is inserted as it is** and never read again, so a password holding `%`, `$`
+  or `$$` works.
 - **Escapes.** In INI, `%(name)s` keeps its standard meaning (another key in the same section),
-  and `%%` is a literal `%`. In YAML, TOML and JSON, `$${` is a literal `${`.
+  and `%%` is a literal `%`. In YAML, TOML and JSON, `$$` is one literal `$`: `pa$$word` is
+  `pa$word`, and `$${HOST}` is the text `${HOST}`.
 - **The other format's style is refused**, with a hint: `${DB_PASSWORD}` in an INI file, or
   `%(ENV_DB_PASSWORD)s` in a YAML one. Otherwise it would be taken as a literal password.
 
@@ -253,12 +264,12 @@ INI holds only text, so:
   text.
 
 **Values from environment variables.** A connection setting's own keys turn a filled-in value
-into their type, in every format: `pool-size: ${POOL:10}` gives the number 10.
+into their type, in every format: `pool-size: ${POOL:-10}` gives the number 10.
 
 Inside `data-source-properties`, a filled-in value follows the same quote rule as above:
 
 - In YAML or INI, written without quotes, a number or `true`/`false` gets its type.
-  `connect_timeout: ${CONNECT_TIMEOUT:10}` and `connect_timeout = %(ENV_CONNECT_TIMEOUT)s` both
+  `connect_timeout: ${CONNECT_TIMEOUT:-10}` and `connect_timeout = %(ENV_CONNECT_TIMEOUT)s` both
   give the number 10, which PyMySQL needs.
 - Written in quotes, it stays text: `application_name: "${APP}"` keeps `123` as `"123"`, just as
   `10` and `"10"` differ in YAML itself.
