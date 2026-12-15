@@ -32,7 +32,7 @@ ekbatan:
                 username: ${WALLET_DATABASE_USERNAME:-ekbatan}
                 password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
                 poolSize: 10
-                poolTimeout: 5
+                poolTimeout: PT5S
               # The scheduler. At least twice the job worker threads: a job body holding the last
               # connection would starve the heartbeat. Warned at startup if short.
               jobsConfig:
@@ -72,7 +72,7 @@ ekbatan:
                 username: ${WALLET_DATABASE_USERNAME:-ekbatan}
                 password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
                 poolSize: 10
-                poolTimeout: 5
+                poolTimeout: PT5S
               # The scheduler. At least twice the job worker threads: a job body holding the last
               # connection would starve the heartbeat. Warned at startup if short.
               jobsConfig:

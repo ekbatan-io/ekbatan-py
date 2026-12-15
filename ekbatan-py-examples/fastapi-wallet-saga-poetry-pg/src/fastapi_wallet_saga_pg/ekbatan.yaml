@@ -16,8 +16,8 @@ ekbatan:
           - member: 0
             name: default
             configs:
-              # Requests and the saga's steps. Past poolSize they queue, for at most poolTimeout
-              # seconds, then fail.
+              # Requests and the saga's steps. Past poolSize they queue, for at most poolTimeout,
+              # then fail.
               primaryConfig:
                 # Postgres shows application_name in pg_stat_activity; options puts every session
                 # on UTC, as the columns hold UTC wall-clock time.
@@ -29,7 +29,7 @@ ekbatan:
                 username: ${WALLET_DATABASE_USERNAME:-ekbatan}
                 password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
                 poolSize: 10
-                poolTimeout: 5
+                poolTimeout: PT5S
               # The scheduler's own pool, which the fan-out and handling jobs run on.
               jobsConfig:
                 dataSourceProperties:

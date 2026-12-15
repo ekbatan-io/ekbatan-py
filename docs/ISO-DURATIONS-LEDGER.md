@@ -39,7 +39,7 @@ Nine Ekbatan durations in all; two change form, seven were ISO already.
 | 5 | Unit tests, `tests/unit/test_ekbatan_config_file.py`: a sub-microsecond fraction and an over-long duration refused with the path | done, EKB-0618 |
 | 6 | Integration test, `tests/integration/test_config_files_connect.py`: a real file in each format with ISO pool durations; the built pool checked | done, EKB-0618: 8/8 on SQLite, 8/8 on PostgreSQL; the pool check fails when its expectation is changed (7.4), so it reads the real pool |
 | 7 | The new tests fail on the old code (run before the reader change) | done: on the old reader all 51 new unit cases failed (the added `PT0.000001S` accepted case passes on both, as it should), and 8/8 SQLite integration cases stopped at `pool-timeout: must be a number` |
-| 8 | Examples: `poolTimeout: 5` -> `PT5S` and "poolTimeout seconds" comments in the 12 `*-uv-*` sources; `scripts/sync-examples.py` for the pip and Poetry copies | pending |
+| 8 | Examples: `poolTimeout: 5` -> `PT5S` and "poolTimeout seconds" comments in the 12 `*-uv-*` sources; `scripts/sync-examples.py` for the pip and Poetry copies | done, EKB-0619: 22 values, 18 comment lines, 36 files with the copies; all 14 uv configs load (each `primaryConfig` 5.0 s); `fastapi-wallet-rest-uv-pg` `make`: 6 passed |
 | 9 | Docs + website, page for page: config-files (a Durations section, the migration note), sharding (the pool table), going-async / learn/async, wiring, runtime/async; complete-project-setup (website only) | pending |
 | 10 | Records: `DECISIONS-TO-REVIEW.md` "Durations in ISO-8601 (EKB-0618-)" | pending |
 | 11 | Checks: `make lint`, `tests/unit`, the config-file tests on SQLite and PostgreSQL, one example | pending |

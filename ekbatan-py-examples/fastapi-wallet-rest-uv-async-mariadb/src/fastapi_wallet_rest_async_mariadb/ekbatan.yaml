@@ -19,7 +19,7 @@ ekbatan:
             name: global
             configs:
               # Requests. Sized for how many requests are served at once.
-              # Past poolSize they queue, for at most poolTimeout seconds, then fail.
+              # Past poolSize they queue, for at most poolTimeout, then fail.
               primaryConfig:
                 # Extra driver settings, each name exactly as the driver spells it; handed to the
                 # driver beside the url, never printed.
@@ -33,7 +33,7 @@ ekbatan:
                 username: ${WALLET_DATABASE_USERNAME:-root}
                 password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
                 poolSize: 10
-                poolTimeout: 5
+                poolTimeout: PT5S
               # The event handler's, async, on dispatch's handler loop and nowhere else.
               handlersConfig:
                 dataSourceProperties:
@@ -68,7 +68,7 @@ ekbatan:
             name: mexico
             configs:
               # Requests. Sized for how many requests are served at once.
-              # Past poolSize they queue, for at most poolTimeout seconds, then fail.
+              # Past poolSize they queue, for at most poolTimeout, then fail.
               primaryConfig:
                 # Extra driver settings, each name exactly as the driver spells it; handed to the
                 # driver beside the url, never printed.
@@ -82,7 +82,7 @@ ekbatan:
                 username: ${WALLET_DATABASE_USERNAME:-root}
                 password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
                 poolSize: 10
-                poolTimeout: 5
+                poolTimeout: PT5S
               # The scheduler. At least twice the job worker threads: a job body holding the last
               # connection would starve the heartbeat. Warned at startup if short.
               jobsConfig:
