@@ -1794,6 +1794,9 @@ records in EKB-0620. The ledger is [ISO-DURATIONS-LEDGER.md](ISO-DURATIONS-LEDGE
    `1800 is PT30M` for `pool-recycle`. Someone upgrading learns the conversion from the message
    alone. Not taken: converting the number written in the file, which would put a value in an
    error; this module's errors never show one.
+   The old-unit hint is given only for a bare number (`30`, `"2.5"`); other text such as
+   `30s` gets just "must be an ISO-8601 duration such as PT30S", since it is not a number
+   (EKB-0621, found on review).
 3. **One exact parser, in whole nanoseconds, and each type decides what it can hold.** Java's
    `Duration` holds nanoseconds, so the grammar is read to that precision before anything is
    converted: `pool-timeout` becomes float seconds, `pool-recycle` whole seconds (a fraction is

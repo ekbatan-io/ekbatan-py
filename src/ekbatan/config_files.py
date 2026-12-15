@@ -557,6 +557,20 @@ _TYPES = get_type_hints(DataSourceConfig)
 #: bare number, so the refusal shows its default both ways.
 _POOL_DURATIONS = {"pool_timeout": ("PT30S", "30"), "pool_recycle": ("PT30M", "1800")}
 
+#: A number, or text that is only one: what the pool's durations took before ISO-8601.
+_BARE_NUMBER = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)")
+
+
+def _is_bare_number(value: Any) -> bool:
+    """Whether ``value`` is a number, or text holding only one (``30``, ``"2.5"``) - never
+    ``30s`` or ``PT``, which are not numbers and get no word about the old unit."""
+    text = value.value if isinstance(value, _Text) else value
+    if isinstance(text, bool):
+        return False
+    if isinstance(text, (int, float)):
+        return True
+    return isinstance(text, str) and _BARE_NUMBER.fullmatch(text.strip()) is not None
+
 
 def _data_source(node: Any, path: str) -> DataSourceConfig:
     entries = _entries(node, path, set(_FIELDS))
@@ -730,12 +744,10 @@ def _seconds(value: Any, canonical: str, path: str) -> float | int:
     `DataSourceConfig` takes. ``pool-recycle`` is whole seconds: a fraction is refused, never
     rounded."""
     example, was = _POOL_DURATIONS[canonical]
-    nanos = _nanoseconds(
-        value,
-        path,
-        f"must be an ISO-8601 duration such as {example}; a bare number is refused "
-        f"(it used to mean seconds: {was} is {example})",
-    )
+    refusal = f"must be an ISO-8601 duration such as {example}"
+    if _is_bare_number(value):
+        refusal += f"; a bare number is refused (it used to mean seconds: {was} is {example})"
+    nanos = _nanoseconds(value, path, refusal)
     if _TYPES[canonical] is int:
         if nanos % _NANOS_PER_SECOND:
             raise ValidationError(

@@ -680,20 +680,33 @@ def test_pool_recycle_reads_an_iso_8601_duration_as_whole_seconds(tmp_path, writ
     assert type(recycle) is int
 
 
-@pytest.mark.parametrize(
-    "written", ["30", "2.5", '"30"', "'2.5'", "30s", "PT", "thirty seconds", "true", '""', "null"]
-)
+@pytest.mark.parametrize("written", ["30", "2.5", '"30"', "'2.5'", "-5", "'.5'"])
 def test_pool_timeout_refuses_a_bare_number_saying_what_it_used_to_mean(tmp_path, written):
     message = refused(tmp_path, "e.yaml", with_pool(timeout=written))
 
     assert message == f"{PRIMARY}.pool-timeout: {TIMEOUT_REFUSED}"
 
 
-@pytest.mark.parametrize("written", ["1800", "1800.0", '"1800"', "30m"])
+@pytest.mark.parametrize("written", ["30s", "PT", "thirty seconds", "true", '""', "null", "5 s"])
+def test_pool_timeout_refuses_other_text_without_a_word_about_numbers(tmp_path, written):
+    """``30s`` is not a bare number: it gets the ISO-8601 example and nothing about the old unit."""
+    message = refused(tmp_path, "e.yaml", with_pool(timeout=written))
+
+    assert message == f"{PRIMARY}.pool-timeout: must be an ISO-8601 duration such as PT30S"
+
+
+@pytest.mark.parametrize("written", ["1800", "1800.0", '"1800"'])
 def test_pool_recycle_refuses_a_bare_number_saying_what_it_used_to_mean(tmp_path, written):
     message = refused(tmp_path, "e.yaml", with_pool(recycle=written))
 
     assert message == f"{PRIMARY}.pool-recycle: {RECYCLE_REFUSED}"
+
+
+@pytest.mark.parametrize("written", ["30m", "half an hour"])
+def test_pool_recycle_refuses_other_text_without_a_word_about_numbers(tmp_path, written):
+    message = refused(tmp_path, "e.yaml", with_pool(recycle=written))
+
+    assert message == f"{PRIMARY}.pool-recycle: must be an ISO-8601 duration such as PT30M"
 
 
 @pytest.mark.parametrize(
