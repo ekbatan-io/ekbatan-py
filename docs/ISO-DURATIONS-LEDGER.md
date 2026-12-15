@@ -13,7 +13,7 @@
 | Code | unchanged: `DataSourceConfig.pool_timeout` float seconds, `pool_recycle` int seconds, `JobsConfig` and `LocalEventHandlerConfig` `timedelta`; only what a file accepts changes |
 | Exactness | a value the setting's type cannot hold exactly is refused, never rounded |
 | Range rules | each setting's own, unchanged |
-| Version | not bumped here; 0.2.2 stays until the parent bumps it after CI is green |
+| Version | 0.3.0, bumped after CI, website and heavy verification were green in all three ports (EKB-0622) |
 
 ## Settings read from files
 
