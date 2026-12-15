@@ -1838,3 +1838,5 @@ records in EKB-0620. The ledger is [ISO-DURATIONS-LEDGER.md](ISO-DURATIONS-LEDGE
     `ekbatan-py-db-scheduler~=0.3.0`, bumped only once CI, the website and heavy verification were
     green in all three ports. Below 1.0 a minor step is where a breaking change goes, and a config
     file with `pool-timeout: 30` or `pool-recycle: 1800` now stops at startup.
+    With the number set, the note for older files now says "Before 0.3.0" (the user's choice),
+    where item 9 had left it out.

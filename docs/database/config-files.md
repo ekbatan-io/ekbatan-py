@@ -307,8 +307,8 @@ primary-config:
 In code nothing changes: `DataSourceConfig` takes `pool_timeout` and `pool_recycle` in seconds,
 and `JobsConfig` and `LocalEventHandlerConfig` take a `timedelta`.
 
-**Older files.** `pool-timeout` and `pool-recycle` used to be a bare number of seconds. Write the
-same time as a duration: `30` is `PT30S`, and `1800` is `PT30M`. A file that still holds the
+**Older files.** Before 0.3.0, `pool-timeout` and `pool-recycle` were a bare number of seconds.
+Write the same time as a duration: `30` is `PT30S`, and `1800` is `PT30M`. A file that still holds the
 number stops at startup, and the message says what the number meant: "it used to mean seconds:
 30 is PT30S".
 
