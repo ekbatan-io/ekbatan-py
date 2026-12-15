@@ -19,8 +19,15 @@ that means nothing is refused, with its path.
 
 **The rest of Java's section** - ``ekbatan.namespace``, ``ekbatan.jobs`` and
 ``ekbatan.local-event-handler`` - is read by :func:`load_ekbatan_config`, which refuses any key
-under ``ekbatan`` that means nothing. Durations there are ISO-8601 text, as Java's
-``Duration.parse`` reads them (``PT10S``, ``PT0.5S``); a bare number or ``10s`` is refused.
+under ``ekbatan`` that means nothing.
+
+**Every duration is ISO-8601 text**, as Java's ``Duration.parse`` reads it (``PT30S``,
+``PT0.5S``, ``PT10M``, ``P7D``): the jobs', the local event handler's, and a datasource's
+``pool-timeout`` and ``pool-recycle``, which reach :class:`~ekbatan.config.DataSourceConfig` as
+the seconds it takes. A bare number (``30``, or ``"30"`` quoted) or ``30s`` is refused, and so is
+a value the setting's type cannot hold exactly - a fraction of a second for ``pool-recycle``,
+finer than a microsecond for a ``timedelta`` - rather than rounded. Nothing inside
+``data-source-properties`` is read as a duration: those settings are the driver's, in its unit.
 
 **Environment variables** use each format's own style:
 
@@ -35,13 +42,13 @@ used when the variable is not set or is empty, as in the shell; ``${NAME}`` alon
 value. A filled-in value is inserted as it is and never read again.
 
 **Types.** YAML, TOML and JSON say what each value is. INI says nothing, so the datasource's own
-keys are turned into their declared types (``pool_size = 20`` is the number 20), and inside
-``data-source-properties`` a quoted value is text while an unquoted number or ``true``/``false``
-becomes one. A value filled in from an environment variable follows the same rule there: written
-without quotes in YAML or INI (``connect_timeout: ${T:-10}``, ``connect_timeout = %(ENV_T)s``) a
-number or ``true``/``false`` is typed, and written in quotes it stays text - as ``10`` and
-``"10"`` differ in YAML itself. TOML and JSON allow a placeholder only inside a quoted string, so
-there it is always text.
+keys are turned into their declared types (``pool_size = 20`` is the number 20; a duration is read
+as above), and inside ``data-source-properties`` a quoted value is text while an unquoted number
+or ``true``/``false`` becomes one. A value filled in from an environment variable follows the
+same rule there: written without quotes in YAML or INI (``connect_timeout: ${T:-10}``,
+``connect_timeout = %(ENV_T)s``) a number or ``true``/``false`` is typed, and written in quotes it
+stays text - as ``10`` and ``"10"`` differ in YAML itself. TOML and JSON allow a placeholder only
+inside a quoted string, so there it is always text.
 
 **No error shows a value**: each names the key's path or the variable instead. The INI, YAML and
 JSON readers quote the offending line in their own messages, so those are always rephrased.
@@ -545,6 +552,11 @@ def _member(node: Any, path: str) -> ShardMemberConfig:
 _FIELDS = {each.name: each for each in fields(DataSourceConfig)}
 _TYPES = get_type_hints(DataSourceConfig)
 
+#: The pool's two durations: ISO-8601 in a file, seconds in `DataSourceConfig` - a float for the
+#: wait, whole seconds for the age, as SQLAlchemy takes them. A file once wrote the seconds as a
+#: bare number, so the refusal shows its default both ways.
+_POOL_DURATIONS = {"pool_timeout": ("PT30S", "30"), "pool_recycle": ("PT30M", "1800")}
+
 
 def _data_source(node: Any, path: str) -> DataSourceConfig:
     entries = _entries(node, path, set(_FIELDS))
@@ -553,6 +565,8 @@ def _data_source(node: Any, path: str) -> DataSourceConfig:
         where = f"{path}.{key}"
         if canonical == "data_source_properties":
             given[canonical] = _properties(value, where)
+        elif canonical in _POOL_DURATIONS:
+            given[canonical] = _seconds(value, canonical, where)
         else:
             given[canonical] = _typed(value, _TYPES[canonical], where)
     if "url" not in given:
@@ -668,9 +682,14 @@ _ISO_DURATION = re.compile(
 )
 
 
-def _duration(value: Any, path: str) -> timedelta:
-    """An ISO-8601 duration as Java's ``Duration.parse`` reads it. A bare number is refused: it
-    says nothing about its unit, and Java's binder refuses Spring's ``10s`` shorthand too."""
+_NANOS_PER_SECOND = 1_000_000_000
+
+
+def _nanoseconds(value: Any, path: str, refusal: str) -> int:
+    """An ISO-8601 duration as Java's ``Duration.parse`` reads it, in whole nanoseconds - Java's
+    own precision, so nothing is rounded before the caller sees what its type can hold. Anything
+    else is refused with ``refusal``: a bare number says nothing about its unit, and Java's binder
+    refuses Spring's ``10s`` shorthand too."""
     text = value.value if isinstance(value, _Text) else value
     match = _ISO_DURATION.fullmatch(text) if isinstance(text, str) else None
     if (
@@ -678,18 +697,56 @@ def _duration(value: Any, path: str) -> timedelta:
         or (match.group(2) is None and match.group(3) is None)
         or (match.group(3) is not None and not any(match.group(i) for i in (4, 5, 6)))
     ):
-        raise ValidationError(
-            f"{path}: must be an ISO-8601 duration such as PT10S, PT0.5S or PT5M, as Java reads it"
-        )
+        raise ValidationError(f"{path}: {refusal}")
     sign, days, _, hours, minutes, seconds, fraction = match.groups()
-    total = timedelta(
-        days=int(days or 0), hours=int(hours or 0), minutes=int(minutes or 0)
-    ) + timedelta(seconds=int(seconds or 0))
-    if fraction:
-        nanos = int(fraction.ljust(9, "0"))
-        part = timedelta(microseconds=nanos / 1000)
-        total += -part if (seconds or "").startswith("-") else part
+    whole = ((int(days or 0) * 24 + int(hours or 0)) * 60 + int(minutes or 0)) * 60
+    part = int(fraction.ljust(9, "0")) if fraction else 0
+    # The fraction takes the sign of its seconds, as in Java: PT-1.5S is minus one and a half.
+    total = (whole + int(seconds or 0)) * _NANOS_PER_SECOND + (
+        -part if (seconds or "").startswith("-") else part
+    )
     return -total if sign == "-" else total
+
+
+def _duration(value: Any, path: str) -> timedelta:
+    """A duration under ``ekbatan.jobs`` or ``ekbatan.local-event-handler``. A timedelta holds
+    microseconds: a finer fraction is refused, never rounded."""
+    nanos = _nanoseconds(
+        value, path, "must be an ISO-8601 duration such as PT10S, PT0.5S or PT5M, as Java reads it"
+    )
+    if nanos % 1000:
+        raise ValidationError(
+            f"{path}: must be whole microseconds; a finer fraction of a second is refused, "
+            "not rounded"
+        )
+    try:
+        return timedelta(microseconds=nanos // 1000)
+    except OverflowError:
+        raise ValidationError(f"{path}: must be at most 999999999 days") from None
+
+
+def _seconds(value: Any, canonical: str, path: str) -> float | int:
+    """``pool-timeout`` or ``pool-recycle``: an ISO-8601 duration, as the seconds
+    `DataSourceConfig` takes. ``pool-recycle`` is whole seconds: a fraction is refused, never
+    rounded."""
+    example, was = _POOL_DURATIONS[canonical]
+    nanos = _nanoseconds(
+        value,
+        path,
+        f"must be an ISO-8601 duration such as {example}; a bare number is refused "
+        f"(it used to mean seconds: {was} is {example})",
+    )
+    if _TYPES[canonical] is int:
+        if nanos % _NANOS_PER_SECOND:
+            raise ValidationError(
+                f"{path}: must be whole seconds, such as {example}; a fraction of a second is "
+                "refused, not rounded"
+            )
+        return nanos // _NANOS_PER_SECOND
+    try:
+        return nanos / _NANOS_PER_SECOND
+    except OverflowError:
+        raise ValidationError(f"{path}: is too long a duration") from None
 
 
 def _number(entries: dict[str, tuple[str, Any]], key: str, path: str) -> int:

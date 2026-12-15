@@ -43,6 +43,8 @@ EXPECTED = ShardingConfig(
                             password=SECRET,
                             pool_size=20,
                             pool_pre_ping=False,
+                            pool_timeout=7.5,
+                            pool_recycle=2700,
                             data_source_properties={
                                 "connect_timeout": 10,
                                 "ssl": {"capath": "/etc/ssl/certs"},
@@ -80,6 +82,8 @@ ekbatan:
                 password: ${DB_PASSWORD}
                 pool-size: 20
                 pool-pre-ping: false
+                pool-timeout: PT7.5S
+                pool-recycle: PT45M
                 data-source-properties:
                   connect_timeout: 10
                   ssl: {capath: /etc/ssl/certs}
@@ -109,6 +113,8 @@ username = "app"
 password = "${DB_PASSWORD}"
 pool_size = 20
 pool_pre_ping = false
+pool_timeout = "PT7.5S"
+pool_recycle = "PT45M"
 
 [ekbatan.sharding.groups.members.configs.primary-config.data-source-properties]
 connect_timeout = 10
@@ -142,6 +148,8 @@ JSON = json.dumps(
                                         "password": "${DB_PASSWORD}",
                                         "poolSize": 20,
                                         "poolPrePing": False,
+                                        "poolTimeout": "PT7.5S",
+                                        "poolRecycle": "PT45M",
                                         "dataSourceProperties": {
                                             "connect_timeout": 10,
                                             "ssl": {"capath": "/etc/ssl/certs"},
@@ -188,6 +196,8 @@ username = app
 password = %(ENV_DB_PASSWORD)s
 pool_size = 20
 pool_pre_ping = false
+pool_timeout = PT7.5S
+pool_recycle = PT45M
 
 [ekbatan.sharding.groups.0.members.0.configs.primaryConfig.data-source-properties]
 connect_timeout = 10
@@ -606,6 +616,160 @@ def test_a_value_of_the_wrong_type_is_refused_not_guessed(tmp_path):
     assert "must be text - quote it" in refused(
         tmp_path, "e.yaml", YAML.replace("username: app", "username: 1234", 1)
     )
+
+
+# -- the pool's durations --------------------------------------------------------------------
+
+#: The primary pool in `YAML`, as its refusals name it.
+PRIMARY = "e.yaml: ekbatan.sharding.groups[0].members[0].configs.primary-config"
+
+TIMEOUT_REFUSED = (
+    "must be an ISO-8601 duration such as PT30S; a bare number is refused "
+    "(it used to mean seconds: 30 is PT30S)"
+)
+RECYCLE_REFUSED = (
+    "must be an ISO-8601 duration such as PT30M; a bare number is refused "
+    "(it used to mean seconds: 1800 is PT30M)"
+)
+
+
+def with_pool(timeout: str = "PT7.5S", recycle: str = "PT45M") -> str:
+    """`YAML`, its primary pool's two durations written as given."""
+    return YAML.replace("pool-timeout: PT7.5S", f"pool-timeout: {timeout}").replace(
+        "pool-recycle: PT45M", f"pool-recycle: {recycle}"
+    )
+
+
+def primary(layout: ShardingConfig) -> DataSourceConfig:
+    return layout.groups[0].members[0].primary_config()
+
+
+@pytest.mark.parametrize(
+    ("written", "seconds"),
+    [
+        ("PT30S", 30.0),
+        ("pt0.5s", 0.5),
+        ("PT0,25S", 0.25),
+        ("PT10M", 600.0),
+        ("PT1H30M", 5400.0),
+        ("P7D", 604800.0),
+        # A nanosecond, Java's precision: kept, not rounded to nothing.
+        ("PT0.000000001S", 1e-9),
+    ],
+)
+def test_pool_timeout_reads_an_iso_8601_duration_as_seconds(tmp_path, written, seconds):
+    assert primary(loaded(tmp_path, "e.yaml", with_pool(timeout=written))).pool_timeout == seconds
+
+
+@pytest.mark.parametrize(
+    ("written", "seconds"),
+    [
+        ("PT30M", 1800),
+        ("PT90S", 90),
+        ("P7D", 604800),
+        ("PT1.000S", 1),
+        # SQLAlchemy's "never retire a connection": the key has no range rule of its own.
+        ("PT-1S", -1),
+        ("-PT1S", -1),
+    ],
+)
+def test_pool_recycle_reads_an_iso_8601_duration_as_whole_seconds(tmp_path, written, seconds):
+    recycle = primary(loaded(tmp_path, "e.yaml", with_pool(recycle=written))).pool_recycle
+
+    assert recycle == seconds
+    assert type(recycle) is int
+
+
+@pytest.mark.parametrize(
+    "written", ["30", "2.5", '"30"', "'2.5'", "30s", "PT", "thirty seconds", "true", '""', "null"]
+)
+def test_pool_timeout_refuses_a_bare_number_saying_what_it_used_to_mean(tmp_path, written):
+    message = refused(tmp_path, "e.yaml", with_pool(timeout=written))
+
+    assert message == f"{PRIMARY}.pool-timeout: {TIMEOUT_REFUSED}"
+
+
+@pytest.mark.parametrize("written", ["1800", "1800.0", '"1800"', "30m"])
+def test_pool_recycle_refuses_a_bare_number_saying_what_it_used_to_mean(tmp_path, written):
+    message = refused(tmp_path, "e.yaml", with_pool(recycle=written))
+
+    assert message == f"{PRIMARY}.pool-recycle: {RECYCLE_REFUSED}"
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "key"),
+    [
+        ("e.toml", TOML.replace('pool_timeout = "PT7.5S"', "pool_timeout = 30"), "pool_timeout"),
+        ("e.toml", TOML.replace('pool_timeout = "PT7.5S"', 'pool_timeout = "30"'), "pool_timeout"),
+        ("e.json", JSON.replace('"poolTimeout": "PT7.5S"', '"poolTimeout": 30'), "poolTimeout"),
+        ("e.json", JSON.replace('"poolTimeout": "PT7.5S"', '"poolTimeout": 2.5'), "poolTimeout"),
+        ("e.ini", INI.replace("pool_timeout = PT7.5S", "pool_timeout = 30"), "pool_timeout"),
+        ("e.ini", INI.replace("pool_timeout = PT7.5S", 'pool_timeout = "30"'), "pool_timeout"),
+        ("e.yaml", with_pool(timeout="${POOL_TIMEOUT:-30}"), "pool-timeout"),
+        ("e.yaml", with_pool(timeout='"${POOL_TIMEOUT:-30}"'), "pool-timeout"),
+    ],
+)
+def test_a_bare_number_is_refused_in_every_format_and_from_a_placeholder(tmp_path, name, text, key):
+    message = refused(tmp_path, name, text)
+
+    assert message.startswith(f"{name}: ekbatan.sharding."), message
+    assert message.endswith(f".{key}: {TIMEOUT_REFUSED}"), message
+
+
+@pytest.mark.parametrize("written", ["PT1.5S", "PT0.5S", "PT1.000000001S", "PT-0.5S"])
+def test_pool_recycle_refuses_a_fraction_of_a_second_rather_than_rounding(tmp_path, written):
+    message = refused(tmp_path, "e.yaml", with_pool(recycle=written))
+
+    assert message == (
+        f"{PRIMARY}.pool-recycle: must be whole seconds, such as PT30M; "
+        "a fraction of a second is refused, not rounded"
+    )
+
+
+@pytest.mark.parametrize("written", ["PT0S", "PT-5S", "-PT0.5S"])
+def test_pool_timeout_keeps_its_rule_that_it_must_be_positive(tmp_path, written):
+    message = refused(tmp_path, "e.yaml", with_pool(timeout=written))
+
+    assert message.startswith(f"{PRIMARY}: pool_timeout must be positive"), message
+
+
+def test_a_pool_timeout_too_long_for_a_number_is_refused_with_its_path(tmp_path):
+    message = refused(tmp_path, "e.yaml", with_pool(timeout="PT" + "9" * 400 + "S"))
+
+    assert message == f"{PRIMARY}.pool-timeout: is too long a duration"
+
+
+def test_a_pool_duration_takes_a_placeholder_in_every_style(tmp_path):
+    text = with_pool(timeout="${POOL_TIMEOUT:-PT10S}")
+    ini = INI.replace("pool_recycle = PT45M", "pool_recycle = %(ENV_POOL_RECYCLE)s")
+
+    assert primary(loaded(tmp_path, "e.yaml", text)).pool_timeout == 10.0
+    assert (
+        primary(loaded(tmp_path, "e.yaml", text, {**ENV, "POOL_TIMEOUT": "PT2S"})).pool_timeout
+        == 2.0
+    )
+    assert (
+        primary(loaded(tmp_path, "e.ini", ini, {**ENV, "POOL_RECYCLE": "PT1H"})).pool_recycle
+        == 3600
+    )
+
+
+def test_driver_settings_keep_the_drivers_own_unit(tmp_path):
+    # Names and units inside data-source-properties are the driver's: `connect_timeout` stays
+    # the number written, and ISO-looking text there is not read as a duration.
+    text = YAML.replace(
+        "connect_timeout: 10", "connect_timeout: 10\n                  read_timeout: PT5S"
+    )
+    properties = primary(loaded(tmp_path, "e.yaml", text)).data_source_properties
+
+    assert properties["connect_timeout"] == 10
+    assert properties["read_timeout"] == "PT5S"
+
+
+def test_a_pool_left_out_of_the_file_keeps_the_code_defaults(tmp_path):
+    jobs = loaded(tmp_path, "e.yaml", YAML).groups[0].members[0].configs["jobsConfig"]
+
+    assert (jobs.pool_timeout, jobs.pool_recycle) == (30.0, 1800)
 
 
 # -- errors never show a value ---------------------------------------------------------------

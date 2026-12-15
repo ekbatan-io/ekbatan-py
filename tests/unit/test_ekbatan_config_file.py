@@ -256,6 +256,7 @@ def test_a_bare_number_is_not_a_duration(tmp_path):
         ("+PT3S", timedelta(seconds=3)),
         ("PT5.S", timedelta(seconds=5)),
         ("-PT-2S", timedelta(seconds=2)),
+        ("PT0.000001S", timedelta(microseconds=1)),
     ],
 )
 def test_durations_read_as_javas_duration_parse_reads_them(tmp_path, written, expected):
@@ -279,6 +280,25 @@ def test_negative_durations_read_as_javas_duration_parse_reads_them(written, exp
     from ekbatan.config_files import _duration
 
     assert _duration(written, "x") == expected
+
+
+@pytest.mark.parametrize("written", ["PT1.0000001S", "PT0.0000005S", "PT-0.000000001S"])
+def test_a_fraction_finer_than_a_microsecond_is_refused_not_rounded(tmp_path, written):
+    # A timedelta holds microseconds. Rounded, the job would get another interval than the file
+    # says - or none: half a microsecond rounded to zero.
+    message = refused(tmp_path, "e.yaml", yaml_of({"jobs": {"polling-interval": written}}))
+
+    assert message == (
+        "e.yaml: ekbatan.jobs.polling-interval: must be whole microseconds; "
+        "a finer fraction of a second is refused, not rounded"
+    )
+
+
+@pytest.mark.parametrize("written", ["P9999999999D", "PT99999999999999999999H"])
+def test_a_duration_too_long_for_a_timedelta_is_refused_with_its_path(tmp_path, written):
+    message = refused(tmp_path, "e.yaml", yaml_of({"jobs": {"shutdown-max-wait": written}}))
+
+    assert message == "e.yaml: ekbatan.jobs.shutdown-max-wait: must be at most 999999999 days"
 
 
 def test_the_config_classes_refusals_carry_the_path(tmp_path):

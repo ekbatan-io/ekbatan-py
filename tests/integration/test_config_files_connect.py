@@ -1,7 +1,8 @@
 """A layout read from a real file in each format, against a real database.
 
 The password comes from an environment variable through the format's own placeholder, a driver
-setting rides along, and the result migrates and serves a query - the whole path a deployment takes.
+setting rides along, the pool's durations are ISO-8601 as every Ekbatan duration is, and the result
+migrates and serves a query - the whole path a deployment takes.
 """
 
 from __future__ import annotations
@@ -34,7 +35,12 @@ SETTING = {
 
 def file_for(form: str, url: str, username: str | None, setting: tuple[str, str] | None) -> str:
     """The same layout in `form`, its password a placeholder for `TEST_DB_PASSWORD`."""
-    source: dict[str, object] = {"url": url, "pool-size": 3}
+    source: dict[str, object] = {
+        "url": url,
+        "pool-size": 3,
+        "pool-timeout": "PT7.5S",
+        "pool-recycle": "PT45M",
+    }
     if username is not None:
         source["username"] = username
         source["password"] = "%(ENV_TEST_DB_PASSWORD)s" if form == "ini" else "${TEST_DB_PASSWORD}"
@@ -121,10 +127,17 @@ def test_a_layout_from_a_file_logs_in_migrates_and_connects(backend, request, tm
     (migrations / "V1__seen.sql").write_text("CREATE TABLE seen (n INTEGER);")
 
     layout = load_sharding_config(config_file, environ={"TEST_DB_PASSWORD": password or ""})
+    primary = layout.groups[0].members[0].primary_config()
+    assert (primary.pool_timeout, primary.pool_recycle) == (7.5, 2700)
     migrate(layout, migrations)
     registry = DatabaseRegistry.from_config(layout)
     try:
-        with registry.manager(DEFAULT_SHARD).primary.sqlalchemy_engine.connect() as connection:
+        engine = registry.manager(DEFAULT_SHARD).primary.sqlalchemy_engine
+        # The pool SQLAlchemy built holds them, in seconds. SQLite's engine takes no pool settings.
+        if backend.dialect != "sqlite":
+            assert engine.pool._timeout == 7.5  # type: ignore[attr-defined]
+            assert engine.pool._recycle == 2700
+        with engine.connect() as connection:
             reported = connection.execute(text(read_back)).scalar()
             assert connection.execute(text("SELECT count(*) FROM seen")).scalar() == 0
     finally:
