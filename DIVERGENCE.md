@@ -1686,6 +1686,7 @@ at all, and an operator moving across should know which:
 | `idleTimeout` | **none** | `pool_recycle` is the closest and is *not* the same thing - it caps a connection's total age, not how long it may sit unused |
 | `leakDetectionThreshold` | **none** | SQLAlchemy has no borrowed-too-long warning. A connection held past a threshold goes unreported here |
 | - | `pool_recycle` | maximum age, which Hikari calls `maxLifetime` and this config does not expose |
+| - | `pool_timeout` | the wait for a free connection, which Hikari calls `connectionTimeout` and this config does not expose |
 | - | `pool_pre_ping` | liveness check on checkout |
 
 The two that cost something are `idleTimeout` and `leakDetectionThreshold`. Neither is a rename

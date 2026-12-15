@@ -150,7 +150,7 @@ primaryConfig:                     # requests, on ekbatan.aio
     options: -c TimeZone=UTC
   url: ${WALLET_DATABASE_URL:-postgresql+psycopg://localhost:5432/wallet}
   poolSize: 10
-  poolTimeout: 5
+  poolTimeout: PT5S
 handlersConfig:                    # the event handler, on its handler loop
   dataSourceProperties:
     options: -c TimeZone=UTC

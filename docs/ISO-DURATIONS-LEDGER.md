@@ -40,10 +40,10 @@ Nine Ekbatan durations in all; two change form, seven were ISO already.
 | 6 | Integration test, `tests/integration/test_config_files_connect.py`: a real file in each format with ISO pool durations; the built pool checked | done, EKB-0618: 8/8 on SQLite, 8/8 on PostgreSQL; the pool check fails when its expectation is changed (7.4), so it reads the real pool |
 | 7 | The new tests fail on the old code (run before the reader change) | done: on the old reader all 51 new unit cases failed (the added `PT0.000001S` accepted case passes on both, as it should), and 8/8 SQLite integration cases stopped at `pool-timeout: must be a number` |
 | 8 | Examples: `poolTimeout: 5` -> `PT5S` and "poolTimeout seconds" comments in the 12 `*-uv-*` sources; `scripts/sync-examples.py` for the pip and Poetry copies | done, EKB-0619: 22 values, 18 comment lines, 36 files with the copies; all 14 uv configs load (each `primaryConfig` 5.0 s); `fastapi-wallet-rest-uv-pg` `make`: 6 passed |
-| 9 | Docs + website, page for page: config-files (a Durations section, the migration note), sharding (the pool table), going-async / learn/async, wiring, runtime/async; complete-project-setup (website only) | pending |
-| 10 | Records: `DECISIONS-TO-REVIEW.md` "Durations in ISO-8601 (EKB-0618-)" | pending |
-| 11 | Checks: `make lint`, `tests/unit`, the config-file tests on SQLite and PostgreSQL, one example | pending |
-| 12 | Commits on main, from EKB-0618, no push | pending |
+| 9 | Docs + website, page for page: config-files (a Durations section, the migration note), sharding (the pool table), going-async / learn/async, wiring, runtime/async; complete-project-setup (website only) | done, EKB-0620: 5 docs pages, 6 website pages; docs-website sync 34 pairs, none below 80%; the 6 pages compile with the site's MDX compiler (3.1.1) |
+| 10 | Records: `DECISIONS-TO-REVIEW.md` "Durations in ISO-8601 (EKB-0618-)" | done, EKB-0620; `DIVERGENCE.md` gains the missing `pool_timeout` row |
+| 11 | Checks: `make lint`, `tests/unit`, the config-file tests on SQLite and PostgreSQL, one example | done: `make lint` exit 0; `tests/unit` 2301 passed, 1 skipped; config-file integration 8/8 SQLite, 8/8 PostgreSQL; `fastapi-wallet-rest-uv-pg` 6 passed; no container left running |
+| 12 | Commits on main, from EKB-0618, no push | done: EKB-0618 code and tests, EKB-0619 examples, EKB-0620 docs, website and records; not pushed, version still 0.2.2 |
 
 ## Inventory: files that show one of these settings
 
@@ -68,7 +68,7 @@ Nine Ekbatan durations in all; two change form, seven were ISO already.
 | `learn/complete-project-setup.mdx` (no docs twin) | "poolTimeout seconds" | change (9) |
 | `docs/wiring-fastapi.md`, `docs/startup-and-shutdown.md` (+ pages), `learn/going-to-production.mdx` | the name only, no value | unchanged |
 | `docs/jobs/*`, `docs/events/*` (+ pages) | jobs and handler durations, ISO already | unchanged |
-| `DIVERGENCE.md` | pool knobs vs Hikari; config files table | checked: no listed divergence changes |
+| `DIVERGENCE.md` | pool knobs vs Hikari; config files table | no listed divergence changes; the pool table gains its missing `pool_timeout` row (no Java counterpart) |
 | `docs/DRACULAS.md` #10, `docs/SHORTCOMINGS.md` | pool knobs, no unit | checked: still true |
 | `docs/DECISIONS-TO-REVIEW.md` | - | new section (10) |
 | ledgers and dracula/parity records (`docs/ASYNC-*`, `docs/parity-fix/*`, `docs/dracula/*`) | history | unchanged: records of their time |

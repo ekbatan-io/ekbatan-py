@@ -182,7 +182,7 @@ ekbatan:
                 username: ${WALLET_DATABASE_USERNAME:-ekbatan}
                 password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
                 poolSize: 10
-                poolTimeout: 5      # past this, a waiting request fails: a 503
+                poolTimeout: PT5S   # past this, a waiting request fails: a 503
               jobsConfig:   # the same url and login
                 poolSize: 8
               lockConfig:   # the same url and login
@@ -213,7 +213,7 @@ ekbatan:
                 username: ${WALLET_DATABASE_USERNAME:-ekbatan}
                 password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
                 poolSize: 10
-                poolTimeout: 5      # past this, a waiting request fails: a 503
+                poolTimeout: PT5S   # past this, a waiting request fails: a 503
               handlersConfig:  # the same url and login - the async handler's own pool
                 poolSize: 5
               jobsConfig:      # the same url and login - sync

@@ -179,7 +179,7 @@ The measurements: 2000 deposits per row, a pool of 40, PostgreSQL in a local con
 one laptop, so read the shape, not the exact numbers. p50 is the median wait, and p99 the wait of
 the slowest request in a hundred.
 
-**`pool_timeout` 30 s, the default**
+**`pool_timeout` `PT30S` (30 seconds), the default**
 
 | requests in flight | sync API, 40 threads | `ekbatan.aio`, asyncpg | `ekbatan.aio`, psycopg async |
 | ---: | --- | --- | --- |
@@ -192,7 +192,7 @@ Nothing timed out. At 200 and 1000 requests the slowest one in a hundred waits l
 every request starts at once and then queues at the pool, less evenly than in front of 40
 threads.
 
-**`pool_timeout` 0.5 s**
+**`pool_timeout` `PT0.5S` (half a second)**
 
 | requests in flight | sync API, 40 threads | `ekbatan.aio`, asyncpg |
 | ---: | --- | --- |

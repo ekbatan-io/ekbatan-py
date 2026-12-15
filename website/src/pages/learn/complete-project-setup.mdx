@@ -723,7 +723,8 @@ heartbeat that marks running jobs alive, which a job holding the last connection
 MySQL and MariaDB.
 
 - `primaryConfig` - requests, async. It is also the cap on requests waiting on the database:
-  past `poolSize` they queue, for at most `poolTimeout` seconds, then fail.
+  past `poolSize` they queue, for at most `poolTimeout` (by default `PT30S`, 30 seconds), then
+  fail.
 - `handlersConfig` - the event handler's and the stipend job's units of work, async, used only
   on the loop the handler runs on.
 - `jobsConfig` - sync: the scheduler, and the fan-out and dispatch jobs. At least the job

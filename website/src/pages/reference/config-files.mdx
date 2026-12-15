@@ -207,7 +207,8 @@ ekbatan:
 | `local-event-handler` | `LocalEventHandlerConfig`: `fanout-poll-delay`, `fanout-batch-size`, `handling-poll-delay`, `handling-batch-size`, `handling-max-backoff-cap`, `handling-retention-window`, `handling.enabled` | framework defaults; handling off |
 
 - **Durations are ISO-8601 text**: `PT10S` (10 seconds), `PT0.5S`, `PT5M` (5 minutes), `P1DT2H`
-  (1 day and 2 hours). A bare number or a short form such as `10s` is refused.
+  (1 day and 2 hours). A bare number or a short form such as `10s` is refused; see
+  [Durations](#durations).
 - **A key under `ekbatan` that means nothing is refused**, with its path, so a misspelt
   `local-event-handler.handling.enable` fails at startup instead of leaving handling off. Keys
   outside `ekbatan` are left alone, so the file can hold the application's own settings too.
@@ -257,14 +258,16 @@ guessed at. `pool-size: "20"` is text, not a number, and `username: 1234` must b
 INI holds only text, so:
 
 - a connection setting's own keys become their declared types: `pool_size = 20` is the number
-  20, and `pool_pre_ping = false` is false. `pool_pre_ping = yes` is refused.
+  20, and `pool_pre_ping = false` is false. `pool_pre_ping = yes` is refused. A duration is
+  ISO-8601 text here too: `pool_timeout = PT30S`.
 - inside `data-source-properties`, a quoted value is text, while an unquoted number or
   `true`/`false` gets that type: `connect_timeout = 10` is a number, `application_name = "10"` is
   text, and `sslmode = require` is text. Only lowercase `true` and `false` count; `yes` stays
   text.
 
 **Values from environment variables.** A connection setting's own keys turn a filled-in value
-into their type, in every format: `pool-size: ${POOL:-10}` gives the number 10.
+into their type, in every format: `pool-size: ${POOL:-10}` gives the number 10, and
+`pool-timeout: ${POOL_TIMEOUT:-PT30S}` gives 30 seconds.
 
 Inside `data-source-properties`, a filled-in value follows the same quote rule as above:
 
@@ -276,6 +279,51 @@ Inside `data-source-properties`, a filled-in value follows the same quote rule a
 - TOML and JSON allow a placeholder only inside a quoted string, so there a filled-in value is
   always text. When a driver setting must be a number and come from the environment, use YAML or
   INI; otherwise write the number itself.
+
+## Durations
+
+Every Ekbatan duration in the file is an ISO-8601 duration, written the same way in YAML, TOML,
+JSON and INI, and in an environment variable:
+
+| Written | Means |
+| --- | --- |
+| `PT30S` | 30 seconds |
+| `PT0.5S` | half a second |
+| `PT10M` | 10 minutes |
+| `PT1H30M` | an hour and a half |
+| `P7D` | 7 days |
+
+That covers a connection's `pool-timeout` and `pool-recycle`, the jobs' `polling-interval`,
+`heartbeat-interval` and `shutdown-max-wait`, and the local event handler's delays.
+
+```yaml
+primary-config:
+  url: postgresql+psycopg://db:5432/wallet
+  pool-timeout: PT10S      # wait at most 10 seconds for a connection
+  pool-recycle: PT30M      # retire a connection after 30 minutes
+  data-source-properties:
+    connect_timeout: 5     # the driver's own setting, in its own unit: seconds
+```
+
+- **A bare number is refused**, quoted or not: `pool-timeout: 30` and `pool-timeout: "30"` both
+  stop the load, naming the key. A number says nothing about its unit. A short form such as `30s`
+  is refused too.
+- The letters may be lowercase (`pt30s`), a fraction may follow a comma (`PT0,5S`), and a
+  duration may be negative where the setting allows it: `pool-recycle: PT-1S` never retires a
+  connection.
+- **Nothing is rounded.** `pool-recycle` is kept in whole seconds, so `PT1.5S` there is refused.
+  The jobs' and the event handler's durations are kept to the microsecond, so a finer fraction is
+  refused too.
+- **Driver settings keep the driver's own unit.** Nothing inside `data-source-properties` is read
+  as a duration: `connect_timeout: 5` stays the number 5, which libpq and PyMySQL read as seconds.
+
+In code nothing changes: `DataSourceConfig` takes `pool_timeout` and `pool_recycle` in seconds,
+and `JobsConfig` and `LocalEventHandlerConfig` take a `timedelta`.
+
+**Older files.** `pool-timeout` and `pool-recycle` used to be a bare number of seconds. Write the
+same time as a duration: `30` is `PT30S`, and `1800` is `PT30M`. A file that still holds the
+number stops at startup, and the message says what the number meant: "it used to mean seconds:
+30 is PT30S".
 
 ## Errors
 

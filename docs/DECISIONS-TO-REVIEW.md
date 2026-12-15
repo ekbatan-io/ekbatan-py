@@ -1775,3 +1775,59 @@ is EKB-0614, the dependency report (issue #1) is EKB-0615, the version EKB-0616.
 5. **Version 0.2.2 for both packages**, as the user asked, with `ekbatan-py-db-scheduler~=0.2.2`.
    The placeholder change (EKB-0610-) refuses config files written with Spring's
    `${NAME:default}`, which 0.2.1 read; strict semver for a 0.x library would make that 0.3.0.
+
+## Durations in ISO-8601 (EKB-0618-)
+
+The user's decision on 2026-12-15, for every project, doc, example and website: "i like the
+things other than the `driver settings` to be iso in all of the projects". Here two of the nine
+durations a config file holds changed form: a connection's `pool-timeout` and `pool-recycle`,
+until now a bare number of seconds. The jobs' three and the local event handler's four were
+ISO-8601 already. Code and tests in EKB-0618, the examples in EKB-0619, docs, website and these
+records in EKB-0620. The ledger is [ISO-DURATIONS-LEDGER.md](ISO-DURATIONS-LEDGER.md).
+
+1. **Only what a file accepts changed.** `DataSourceConfig` still takes `pool_timeout` as float
+   seconds and `pool_recycle` as int seconds, and its builder too; the reader turns `PT30S` into
+   `30.0`. Code that builds a config is not a config file, and a type change there would break
+   every caller for no gain. Not taken: `timedelta` fields on `DataSourceConfig`.
+2. **The refusal says what the number used to mean, with a fixed example**: "must be an ISO-8601
+   duration such as PT30S; a bare number is refused (it used to mean seconds: 30 is PT30S)", and
+   `1800 is PT30M` for `pool-recycle`. Someone upgrading learns the conversion from the message
+   alone. Not taken: converting the number written in the file, which would put a value in an
+   error; this module's errors never show one.
+3. **One exact parser, in whole nanoseconds, and each type decides what it can hold.** Java's
+   `Duration` holds nanoseconds, so the grammar is read to that precision before anything is
+   converted: `pool-timeout` becomes float seconds, `pool-recycle` whole seconds (a fraction is
+   refused), a `timedelta` whole microseconds (a finer fraction is refused). Run before the
+   change, going through `timedelta` read `PT1.0000001S` as 1 second and `PT0.0000004S` as 0.
+   Not taken: reusing the `timedelta` conversion for the pool, which rounds.
+4. **The jobs' and the event handler's durations now refuse a fraction finer than a
+   microsecond**, which they used to round (`PT0.0000005S` was zero). The user's rule that a value
+   is refused rather than rounded covers every conversion the reader makes, and the same text
+   must not mean an exact value in one key and a rounded one in another. No real file holds such
+   a value. Not taken: leaving the rounding for those seven keys.
+5. **A duration too long for its type is refused with its path.** Run before the change,
+   `P9999999999D` under `ekbatan.jobs` escaped as Python's own `OverflowError`, with no key named.
+   A `timedelta` holds 999999999 days, and the message says so; float seconds refuse a length
+   past a float's range; `pool-recycle`'s whole seconds have no limit. Not taken: capping at the
+   largest value, which is rounding again.
+6. **Each setting keeps its own range rule.** `pool-timeout: PT0S` and `PT-5S` are refused by
+   `DataSourceConfig`'s "must be positive", as `0` was before; `pool-recycle: PT-1S` is -1,
+   SQLAlchemy's "never retire a connection", as `-1` was. Not taken: refusing a negative duration
+   in the reader.
+7. **`null`, `true` and `""` get the same refusal as a number** (`null` got "needs a value"
+   before), as the jobs' keys always did. Not taken: a separate message for the two pool keys.
+8. **Driver settings are left alone, and a test says so**: `connect_timeout: 10` inside
+   `data-source-properties` stays the number 10, and ISO-looking text there stays text for the
+   driver. The names and units there are the driver's.
+9. **The docs show both forms where both exist.** The pool table on the sharding page keeps the
+   code defaults (`30.0`, `1800`) and adds the file form (`PT30S`, `PT30M`); the async page's
+   benchmark labels say `PT30S (30 seconds)`. The note for older files gives no version number:
+   the version is set after CI, and the note is true under any number. Not taken: "Before
+   0.3.0".
+10. **The examples write `poolTimeout: PT5S`**, and their comments drop "poolTimeout seconds":
+    the value beside the comment now says its own unit.
+11. **No divergence moves; `DIVERGENCE.md` gains one missing row.** Java's own durations are
+    ISO-8601 as well, and neither pool key here has a Java counterpart: Java's `DataSourceConfig`
+    exposes neither `maxLifetime` (`pool_recycle`, already in the pool table) nor
+    `connectionTimeout` (`pool_timeout`, which the table had left out and now lists). Dracula 10
+    is unchanged: it is about which pool knobs exist, not how they are written.

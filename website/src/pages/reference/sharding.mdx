@@ -100,8 +100,8 @@ optional; it labels the member's spans and log lines.
 | `password` | None | the login password; the empty string is valid |
 | `pool_size` | 10 | connections kept |
 | `max_overflow` | 0 | connections beyond `pool_size`. Zero is deliberate - see below |
-| `pool_timeout` | 30.0 | seconds to wait for one |
-| `pool_recycle` | 1800 | retire a connection after this many seconds |
+| `pool_timeout` | 30.0 | seconds to wait for one; in a config file a duration, `PT30S` |
+| `pool_recycle` | 1800 | retire a connection after this many seconds; in a config file a duration, `PT30M` |
 | `pool_pre_ping` | True | check a connection is alive before handing it out |
 | `data_source_properties` | `{}` | extra driver settings, handed over as given |
 | `echo` | False | log every statement |
