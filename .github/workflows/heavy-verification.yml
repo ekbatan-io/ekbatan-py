@@ -35,6 +35,9 @@ env:
   # failing heavy verification before tests start if Docker Hub cannot serve the optional
   # Testcontainers Ryuk reaper image.
   TESTCONTAINERS_RYUK_DISABLED: "true"
+  # The images come from Google's copy of Docker Hub, not Docker Hub, as in ci.yml. The setup guide's
+  # own `docker run` doesn't go through Testcontainers; its job fetches its image first.
+  TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: mirror.gcr.io/
 
 jobs:
   activity:
@@ -160,5 +163,17 @@ jobs:
         with: { enable-cache: true }
       - run: uv python install
       - run: uv tool install poetry
+      # The guide's `docker run` asks Docker Hub itself; the prefix above reaches only Testcontainers.
+      # So the database image comes from Google's copy first, under its Docker Hub name, and
+      # `docker run` finds it on the machine. The tags are the guide's
+      # (website/src/pages/learn/complete-project-setup.mdx); if they differ, `docker run` fetches
+      # the guide's from Docker Hub as before.
+      - name: Database Image From Google's Copy Of Docker Hub
+        if: matrix.db != 'sqlite'
+        env:
+          IMAGE: ${{ fromJSON('{"pg":"postgres:17","mysql":"mysql:8.4","mariadb":"mariadb:11.4"}')[matrix.db] }}
+        run: |
+          docker pull --quiet "mirror.gcr.io/$IMAGE" && docker tag "mirror.gcr.io/$IMAGE" "$IMAGE" \
+            || echo "::warning::$IMAGE: not from mirror.gcr.io; the guide's docker run fetches it from Docker Hub"
       - name: Follow The Setup Guide
         run: uv run python scripts/check-setup-guide.py --db ${{ matrix.db }}

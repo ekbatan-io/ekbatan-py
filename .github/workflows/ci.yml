@@ -33,6 +33,13 @@ env:
   # GitHub-hosted runners are disposable VMs, so runner teardown cleans up test containers. Avoid
   # failing CI before tests start if Docker Hub cannot serve the optional Ryuk reaper image.
   TESTCONTAINERS_RYUK_DISABLED: "true"
+  # Testcontainers puts this in front of every image name, so postgres:17-alpine comes from
+  # mirror.gcr.io/postgres:17-alpine: Google's public copy of Docker Hub, which needs no login.
+  # Docker Hub limits how often GitHub's runners may pull, and on 2026-12-16 it turned them away
+  # altogether (https://github.com/actions/runner-images/issues/15549). Python's Testcontainers puts
+  # it in front of any name, so every image the tests use must be a Docker Hub one written without a
+  # registry, as they all are.
+  TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: mirror.gcr.io/
 
 # The examples are not here: like Java's, they run in heavy-verification.yml, nightly, on the
 # commit's own build.

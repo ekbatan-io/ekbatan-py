@@ -22,6 +22,8 @@ env:
   # Runners are disposable VMs; don't fail before tests start if Docker Hub cannot serve the
   # optional Testcontainers Ryuk reaper image.
   TESTCONTAINERS_RYUK_DISABLED: "true"
+  # The images come from Google's copy of Docker Hub, not Docker Hub, as in ci.yml.
+  TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: mirror.gcr.io/
 
 defaults:
   run:
