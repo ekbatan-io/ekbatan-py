@@ -17,6 +17,7 @@ uv add "ekbatan[mariadb]"
 | async driver | aiomysql - the `mariadb-async` extra, for `ekbatan.aio` |
 | url | `mariadb+pymysql://host:3306/db` |
 | login | `username=` and `password=`, never in the url |
+| connect limit | PyMySQL: `read_timeout`, which limits every query too; aiomysql: none. [Opening a connection](/reference/sharding/#opening-a-connection) |
 | uuid | `CHAR(36)` here; MariaDB also has a native `UUID` |
 | json | `JSON` - stored as `LONGTEXT` internally |
 | timestamps | `DATETIME(6)`, UTC |

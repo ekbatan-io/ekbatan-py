@@ -152,6 +152,10 @@ The edge cases:
   places.
 - The error never repeats the value, because every `data_source_properties` value is treated as
   a secret.
+- `connect_timeout` limits how long opening a connection may take: see
+  [Opening a connection](../database/sharding.md#opening-a-connection). Only
+  `data_source_properties` are translated: written in the url, `connect_timeout` reaches asyncpg
+  as it is, and asyncpg refuses it.
 
 **asyncpg is strict about time zones.** It refuses a `datetime` that carries a zone (an aware
 one) for a zone-less `TIMESTAMP` column, where psycopg accepts it. The framework hands every time
@@ -170,6 +174,13 @@ check that a connection still works before it is handed out. When the pool is fu
 - a request that waits longer than `pool_timeout` fails with SQLAlchemy's `TimeoutError`
   ("QueuePool limit of size 10 overflow 0 reached, connection timed out, timeout 5.00"). The
   message carries no url and no password. Answer it with a 503 and a `Retry-After` header.
+
+`pool_timeout` covers only that queue. When the pool opens a new connection for a request, the
+request waits for as long as the driver does: 60 seconds on asyncpg unless `connect_timeout` says
+otherwise, and on aiomysql with no limit at all once the server has accepted the connection. With
+`pool_timeout` at 2 seconds, a request whose connection hung was still waiting after 8 seconds on
+asyncpg. See
+[Opening a connection](../database/sharding.md#opening-a-connection).
 
 Limit the requests in flight at the server too, so a burst is turned away at the door rather
 than queued inside. `uvicorn --limit-concurrency 50` answers 503 itself once 50 requests are

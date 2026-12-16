@@ -226,6 +226,13 @@ registry = DatabaseRegistry.from_config(layout)
 
 Several replicas starting at once is safe: one migrates, and the rest wait and find nothing to do.
 
+**The migrator waits for its connection as long as the driver does.** It connects with the
+member's login and `data_source_properties`, and no pool setting applies to it. With nothing set,
+that is 130 seconds on psycopg, and no limit on PyMySQL once the server has accepted the
+connection. Set the driver's limit, as [Opening a connection](/reference/sharding/#opening-a-connection) says:
+against a server that accepted the connection and never answered, the migration then failed after
+that limit, naming the target, instead of hanging.
+
 Whether the application migrates itself at startup, or a deploy step does it first, is your call.
 The examples do it at startup, because that makes them runnable on their own. A large deployment
 often runs it as a step of its own - a release phase, a job before the pods start. That is why

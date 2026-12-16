@@ -72,6 +72,19 @@ server.
 If you would rather not have every web worker also be a job worker, run the jobs in their own
 process.
 
+## Set a limit on opening a connection
+
+`pool_timeout` limits only the wait for a connection that another request is using. Opening a new
+connection waits for as long as the driver does, and so does the migrator: with nothing set, 130
+seconds on psycopg and 60 on asyncpg, and no limit at all on PyMySQL and aiomysql once the server
+has accepted the connection and stops answering.
+
+Set the driver's own limit in `data_source_properties`. On PostgreSQL that is
+`connect_timeout: 10`, in seconds, which serves the sync pool, the async pool and the migrator. On
+MySQL and MariaDB, PyMySQL's only such setting is `read_timeout`, which limits every query too, and
+aiomysql has none. [Opening a connection](/reference/sharding/#opening-a-connection) has what each
+driver does, measured.
+
 ## Migrations
 
 Run them as their own deploy step rather than at startup once you are past the toy stage — which

@@ -17,6 +17,7 @@ uv add "ekbatan[mysql]"
 | async driver | aiomysql - the `mysql-async` extra, for `ekbatan.aio` |
 | url | `mysql+pymysql://host:3306/db` |
 | login | `username=` and `password=`, never in the url |
+| connect limit | PyMySQL: `read_timeout`, which limits every query too; aiomysql: none. [Opening a connection](/reference/sharding/#opening-a-connection) |
 | uuid | `CHAR(36)` |
 | json | `JSON` |
 | timestamps | `DATETIME(6)`, UTC |

@@ -100,7 +100,7 @@ optional; it labels the member's spans and log lines.
 | `password` | None | the login password; the empty string is valid |
 | `pool_size` | 10 | connections kept |
 | `max_overflow` | 0 | connections beyond `pool_size`. Zero is deliberate - see below |
-| `pool_timeout` | 30.0 | seconds to wait for one; in a config file a duration, `PT30S` |
+| `pool_timeout` | 30.0 | seconds to wait for a connection while all are in use - not for opening one, see [Opening a connection](#opening-a-connection); in a config file a duration, `PT30S` |
 | `pool_recycle` | 1800 | retire a connection after this many seconds; in a config file a duration, `PT30M` |
 | `pool_pre_ping` | True | check a connection is alive before handing it out |
 | `data_source_properties` | `{}` | extra driver settings, handed over as given |
@@ -169,6 +169,68 @@ settings.
 **The password is never printed**, and neither is any `data_source_properties` value: all of them
 are treated as secrets. Printing a `DataSourceConfig`, or anything that holds one - a layout, a
 member, a migration result - shows `***` in their place. `log.info(layout)` is safe to write.
+
+### Opening a connection
+
+**How long opening a connection may take is the driver's own setting, written in
+`data_source_properties`.** Ekbatan has no setting of its own for it, and `pool_timeout` does not
+cover it: `pool_timeout` limits only the wait for a connection that another request is using.
+When the pool opens a new connection, the request waits for as long as the driver does. So does
+the migrator, which connects with the same settings.
+
+The limit matters when a server accepts the connection and then never answers - a stuck or
+overloaded server, or something in front of it. Here is what each driver does then, measured
+against such a server with psycopg 3.3.9, asyncpg 0.32, PyMySQL 1.2.4 and aiomysql 0.3.2:
+
+| driver | connects | the setting that gives up | with nothing set |
+| --- | --- | --- | --- |
+| psycopg | the sync pool and the migrator on PostgreSQL, and the async pool on a `postgresql+psycopg_async` url | `connect_timeout` | gives up after 130 seconds |
+| asyncpg | the async pool on PostgreSQL | `connect_timeout`, which the async pool hands to asyncpg as `timeout` | gives up after 60 seconds |
+| PyMySQL | the sync pool and the migrator on MySQL and MariaDB | `read_timeout`, which limits every query too | no limit |
+| aiomysql | the async pool on MySQL and MariaDB | none | no limit |
+
+**Set one in production.** On PostgreSQL, one setting serves every pool and the migrator:
+
+```python
+DataSourceConfig(
+    url="postgresql+psycopg://db:5432/wallet",
+    username="app",
+    password=password,
+    data_source_properties={"connect_timeout": 10},
+)
+```
+
+It is the driver's setting, so it is written in the driver's unit, seconds: `connect_timeout: 10`
+in a config file, not an ISO-8601 duration. On MySQL and MariaDB nothing is as simple: PyMySQL's
+only such setting also limits every query, and aiomysql has none - see below.
+
+About 10 seconds is a good start:
+
+- a request that cannot get a connection fails after 10 seconds, instead of waiting for the
+  driver's own limit, or for ever;
+- a migration at deploy fails after 10 seconds instead of hanging;
+- a database that pauses when idle needs more for its first connection after a pause: AWS says
+  Aurora Serverless v2 resumes in about 15 seconds.
+
+What each driver does with it:
+
+- **psycopg** counts whole seconds and waits at least two: `connect_timeout: 1` waits 2 seconds,
+  and `2.5` waits 2. The limit is per host, so a url with two hosts can take twice as long.
+- **asyncpg** gets the same `connect_timeout` from the async pool, as `timeout`, with fractions
+  kept: `2.5` waits 2.5 seconds. Write `connect_timeout`, not `timeout`: psycopg refuses `timeout`
+  as an invalid connection option, so only `connect_timeout` also serves the sync pool and the
+  migrator. Setting both is refused. Write it in `data_source_properties`, not in the url: the
+  async pool translates only `data_source_properties`, and asyncpg refuses `connect_timeout` in a
+  url.
+- **PyMySQL**'s `connect_timeout` (10 seconds unless set) covers only reaching the server. Once the
+  server has accepted the connection, only `read_timeout` makes PyMySQL give up, and it limits
+  every read of every query as well: with `read_timeout: 2`, `SELECT SLEEP(3)` fails, and so does
+  a migration statement that runs for 3 seconds. Set it above the slowest statement the service
+  and its migrations run, or leave it out and accept the wait.
+- **aiomysql** has no setting that gives up on a server that has accepted the connection and never
+  answers. Its `connect_timeout` covers only reaching the server, and it has no `read_timeout`. On
+  MySQL and MariaDB, a request on the async pool waits until the server answers or closes the
+  connection.
 
 ## Sharded models
 

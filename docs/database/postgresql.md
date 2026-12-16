@@ -15,6 +15,7 @@ uv add "ekbatan[postgres]"
 | async driver | asyncpg - the `postgres-async` extra, for `ekbatan.aio` |
 | url | `postgresql+psycopg://host:5432/db` |
 | login | `username=` and `password=`, never in the url |
+| connect limit | `connect_timeout` in `data_source_properties`, in seconds: [Opening a connection](sharding.md#opening-a-connection) |
 | uuid | `UUID`, native |
 | json | `JSONB` |
 | timestamps | `TIMESTAMP WITHOUT TIME ZONE`, UTC |
