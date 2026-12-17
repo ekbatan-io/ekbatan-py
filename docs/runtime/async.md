@@ -167,7 +167,7 @@ default clock's `instant()` has no zone attached and works on every driver
 
 The framework sets no limit of its own on how many units of work run at once. The connection
 pool is the limit. An async pool is built from the same `DataSourceConfig` as a sync one, with
-the same settings: `pool_size`, `max_overflow`, `pool_timeout`, `pool_recycle`, and pre-ping - a
+the same settings: `pool_size`, `max_overflow`, `pool_timeout`, `max_lifetime`, and pre-ping - a
 check that a connection still works before it is handed out. When the pool is full:
 
 - past `pool_size + max_overflow` connections, requests queue for one;

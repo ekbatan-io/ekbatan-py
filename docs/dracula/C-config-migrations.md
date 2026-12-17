@@ -27,7 +27,9 @@ Not repeated: urls that name the driver (`postgresql+psycopg://` vs `jdbc:postgr
 ### The pool settings are SQLAlchemy's, not Hikari's - kept by the user's decision (2026-10-24)
 - **Kept by the user's decision (2026-10-24)**: left as it is.
 - **What:** Java has one ceiling, `maximumPoolSize`. Python has `pool_size` plus `max_overflow`,
-  and adds `pool_timeout`, `pool_recycle` (30 min), `pool_pre_ping` (on) and `echo` (print all SQL).
+  and adds `pool_timeout`, `max_lifetime` (30 min), `pool_pre_ping` (on) and `echo` (print all SQL).
+- **Since EKB-0629** the maximum age carries Hikari's name, `max_lifetime`, by the user's decision
+  (2026-12-18); it is still handed to SQLAlchemy as `pool_recycle`.
   Java's `minimumIdle`, `idleTimeout` and `leakDetectionThreshold` do not exist - so no warning
   for a connection held too long.
 - **Python:** `config.py:65-74`, validation `config.py:88-93`

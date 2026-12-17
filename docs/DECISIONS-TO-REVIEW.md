@@ -1860,3 +1860,29 @@ Code and tests in EKB-0627; docs, website and these records in EKB-0628.
    both, which would tell a file to write seconds.
 3. **The docs no longer say a duration may be negative where the setting allows it**: no setting
    allows one now.
+
+## pool_recycle renamed max_lifetime (EKB-0629-)
+
+The user's yes on 2026-12-18 to renaming the setting: the field, the builder method and the
+config-file key are `max_lifetime` (`max-lifetime`, `maxLifetime`), with the same default, 30
+minutes. It is still handed to SQLAlchemy as `pool_recycle`, SQLAlchemy's own name. The old name
+is refused naming the new one. Code and tests in EKB-0629; docs, website and these records in
+EKB-0630.
+
+1. **`DataSourceConfig(pool_recycle=...)` keeps Python's own `TypeError`**, which names the
+   keyword but not the new one. The builder's `pool_recycle()` and a file's `pool-recycle` do name
+   `max_lifetime`. A plain unknown keyword is also what mypy and an editor flag before anything
+   runs, and the website page for the setting says what it became. Not taken: a hand-written
+   `__init__` (it would repeat every field of a frozen dataclass), or an `InitVar` (it would make
+   the old keyword type-check).
+2. **A file's old key is refused even beside the new one**, as Rust refuses `connection_timeout`
+   beside `pool_timeout`, so an old line is never silently ignored. It is checked before the
+   unknown-key rule, so the message is "pool_recycle is now max_lifetime ...; rename the key to
+   max-lifetime" rather than "unknown key".
+3. **The message gives the new key in the file's own spelling**: `pool-recycle` asks for
+   `max-lifetime`, `poolRecycle` for `maxLifetime`, `pool_recycle` for `max_lifetime`.
+4. **The recorded probe outputs keep the old name.** The `.out` and `.diff` files under
+   `parity-probes/` record what a past run printed; only the probe script that reads the field
+   was renamed. Rewriting a recorded output by hand would show a run that never happened.
+5. **Older records keep the old name**: the sections above, the ISO-durations ledger (one note
+   added to its row) and the dracula entries (a note that the name changed).

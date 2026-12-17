@@ -280,14 +280,14 @@ JSON and INI, and in an environment variable:
 | `PT1H30M` | an hour and a half |
 | `P7D` | 7 days |
 
-That covers a connection's `pool-timeout` and `pool-recycle`, the jobs' `polling-interval`,
+That covers a connection's `pool-timeout` and `max-lifetime`, the jobs' `polling-interval`,
 `heartbeat-interval` and `shutdown-max-wait`, and the local event handler's delays.
 
 ```yaml
 primary-config:
   url: postgresql+psycopg://db:5432/wallet
   pool-timeout: PT10S      # wait at most 10 seconds for a connection
-  pool-recycle: PT30M      # retire a connection after 30 minutes
+  max-lifetime: PT30M      # retire a connection after 30 minutes
   data-source-properties:
     connect_timeout: 5     # the driver's own setting, in its own unit: seconds
 ```
@@ -296,19 +296,23 @@ primary-config:
   stop the load, naming the key. A number says nothing about its unit. A short form such as `30s`
   is refused too.
 - The letters may be lowercase (`pt30s`), and a fraction may follow a comma (`PT0,5S`).
-- **`pool-recycle` must be more than zero.** SQLAlchemy reads zero as "open a new connection for
-  every use" and a negative time as "never replace one", so both stop the load. For practically
-  no limit, write a long duration, such as `P30D`.
-- **Nothing is rounded.** `pool-recycle` is kept in whole seconds, so `PT1.5S` there is refused.
+- **`max-lifetime` must be more than zero.** It is handed to SQLAlchemy as `pool_recycle`, which
+  reads zero as "open a new connection for every use" and a negative time as "never replace one",
+  so both stop the load. For practically no limit, write a long duration, such as `P30D`.
+- **Nothing is rounded.** `max-lifetime` is kept in whole seconds, so `PT1.5S` there is refused.
   The jobs' and the event handler's durations are kept to the microsecond, so a finer fraction is
   refused too.
 - **Driver settings keep the driver's own unit.** Nothing inside `data-source-properties` is read
   as a duration: `connect_timeout: 5` stays the number 5, which libpq and PyMySQL read as seconds.
 
-In code nothing changes: `DataSourceConfig` takes `pool_timeout` and `pool_recycle` in seconds,
+In code nothing changes: `DataSourceConfig` takes `pool_timeout` and `max_lifetime` in seconds,
 and `JobsConfig` and `LocalEventHandlerConfig` take a `timedelta`.
 
-**Older files.** Before 0.3.0, `pool-timeout` and `pool-recycle` were a bare number of seconds.
+**Older files.** Up to 0.3.0, `max-lifetime` was called `pool-recycle`. A file that still says
+`pool-recycle`, in any spelling, stops at startup, and the message gives the new name in the
+spelling the file used: `poolRecycle` becomes `maxLifetime`.
+
+Before 0.3.0, `pool-timeout` and the old `pool-recycle` were a bare number of seconds.
 Write the same time as a duration: `30` is `PT30S`, and `1800` is `PT30M`. A file that still holds the
 number stops at startup, and the message says what the number meant: "it used to mean seconds:
 30 is PT30S".
