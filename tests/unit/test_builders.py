@@ -68,7 +68,7 @@ def test_a_data_source_built_with_every_setter_matches_the_constructor():
         .pool_size(20)
         .max_overflow(5)
         .pool_timeout(3.0)
-        .pool_recycle(60)
+        .max_lifetime(60)
         .pool_pre_ping(False)
         .data_source_properties({"connect_timeout": 2})
         .echo(True)
@@ -80,7 +80,7 @@ def test_a_data_source_built_with_every_setter_matches_the_constructor():
         pool_size=20,
         max_overflow=5,
         pool_timeout=3.0,
-        pool_recycle=60,
+        max_lifetime=60,
         pool_pre_ping=False,
         data_source_properties={"connect_timeout": 2},
         echo=True,
@@ -101,10 +101,21 @@ def test_the_constructors_checks_still_run():
         DataSourceConfig.builder().url(URL).pool_size(0).build()
 
 
-@pytest.mark.parametrize("recycle", [0, -1])
-def test_the_builder_refuses_a_recycle_time_that_is_not_positive(recycle):
-    with pytest.raises(ValidationError, match=f"pool_recycle must be positive, got {recycle}"):
-        DataSourceConfig.builder().url(URL).pool_recycle(recycle).build()
+@pytest.mark.parametrize("lifetime", [0, -1])
+def test_the_builder_refuses_a_max_lifetime_that_is_not_positive(lifetime):
+    with pytest.raises(ValidationError, match=f"max_lifetime must be positive, got {lifetime}"):
+        DataSourceConfig.builder().url(URL).max_lifetime(lifetime).build()
+
+
+def test_the_old_setter_pool_recycle_is_refused_naming_the_new_one():
+    """Renamed, not dropped: code that still calls ``pool_recycle()`` is told the new name."""
+    with pytest.raises(ValidationError) as refused:
+        DataSourceConfig.builder().url(URL).pool_recycle(60)
+
+    assert str(refused.value) == (
+        "pool_recycle is now max_lifetime, with the same meaning: how old a connection may get "
+        "before it is replaced; call max_lifetime() instead"
+    )
 
 
 # -- ShardMemberConfig --------------------------------------------------------------------------

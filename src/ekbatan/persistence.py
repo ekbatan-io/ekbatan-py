@@ -694,7 +694,8 @@ def _engine_kwargs(config: DataSourceConfig) -> dict[str, Any]:
             "pool_size": config.pool_size,
             "max_overflow": config.max_overflow,
             "pool_timeout": config.pool_timeout,
-            "pool_recycle": config.pool_recycle,
+            # SQLAlchemy's name for max_lifetime.
+            "pool_recycle": config.max_lifetime,
             "pool_pre_ping": config.pool_pre_ping,
         }
     return kwargs

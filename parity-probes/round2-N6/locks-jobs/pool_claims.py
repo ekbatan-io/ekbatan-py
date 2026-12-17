@@ -14,8 +14,8 @@ def count(app):
         return c.execute(text("SELECT count(*) FROM pg_stat_activity WHERE application_name=:a"), {"a": app}).scalar()
 
 d = DataSourceConfig(url="postgresql+psycopg://127.0.0.1:58720/postgres", username="postgres", password=PW)
-P("defaults pool_size/max_overflow/pool_timeout/pool_recycle/pool_pre_ping/echo",
-  (d.pool_size, d.max_overflow, d.pool_timeout, d.pool_recycle, d.pool_pre_ping, d.echo))
+P("defaults pool_size/max_overflow/pool_timeout/max_lifetime/pool_pre_ping/echo",
+  (d.pool_size, d.max_overflow, d.pool_timeout, d.max_lifetime, d.pool_pre_ping, d.echo))
 
 cfg = DataSourceConfig(url="postgresql+psycopg://127.0.0.1:58720/postgres", username="postgres", password=PW,
                        pool_size=3, data_source_properties={"application_name": "n6pool"})

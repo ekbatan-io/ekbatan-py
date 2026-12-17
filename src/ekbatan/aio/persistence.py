@@ -135,7 +135,7 @@ class AsyncDataSource(_DataSourceCore[AsyncEngine]):
     def from_config(cls, config: DataSourceConfig) -> Self:
         """An async pool configured from ``config``, with the same settings as a sync one.
 
-        The same ``pool_size``, ``max_overflow``, ``pool_timeout``, ``pool_recycle`` and
+        The same ``pool_size``, ``max_overflow``, ``pool_timeout``, ``max_lifetime`` and
         pre-ping as a sync pool: the pool is what caps the requests waiting on this database,
         and a request that waits longer than ``pool_timeout`` for a connection fails with
         SQLAlchemy's ``TimeoutError`` rather than queueing for ever.

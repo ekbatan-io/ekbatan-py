@@ -23,9 +23,9 @@ under ``ekbatan`` that means nothing.
 
 **Every duration is ISO-8601 text**, as Java's ``Duration.parse`` reads it (``PT30S``,
 ``PT0.5S``, ``PT10M``, ``P7D``): the jobs', the local event handler's, and a datasource's
-``pool-timeout`` and ``pool-recycle``, which reach :class:`~ekbatan.config.DataSourceConfig` as
+``pool-timeout`` and ``max-lifetime``, which reach :class:`~ekbatan.config.DataSourceConfig` as
 the seconds it takes. A bare number (``30``, or ``"30"`` quoted) or ``30s`` is refused, and so is
-a value the setting's type cannot hold exactly - a fraction of a second for ``pool-recycle``,
+a value the setting's type cannot hold exactly - a fraction of a second for ``max-lifetime``,
 finer than a microsecond for a ``timedelta`` - rather than rounded. Nothing inside
 ``data-source-properties`` is read as a duration: those settings are the driver's, in its unit.
 
@@ -68,6 +68,7 @@ from pathlib import Path
 from typing import Any, get_type_hints
 
 from .config import (
+    _RENAMED_POOL_RECYCLE,
     DataSourceConfig,
     ShardGroupConfig,
     ShardingConfig,
@@ -555,7 +556,11 @@ _TYPES = get_type_hints(DataSourceConfig)
 #: The pool's two durations: ISO-8601 in a file, seconds in `DataSourceConfig` - a float for the
 #: wait, whole seconds for the age, as SQLAlchemy takes them. A file once wrote the seconds as a
 #: bare number, so the refusal shows its default both ways.
-_POOL_DURATIONS = {"pool_timeout": ("PT30S", "30"), "pool_recycle": ("PT30M", "1800")}
+_POOL_DURATIONS = {"pool_timeout": ("PT30S", "30"), "max_lifetime": ("PT30M", "1800")}
+
+#: Datasource keys that were renamed, by their canonical form: refused naming the new key, never
+#: read as unknown or silently dropped.
+_RENAMED = {"pool_recycle": ("max_lifetime", _RENAMED_POOL_RECYCLE)}
 
 #: A number, or text that is only one: what the pool's durations took before ISO-8601.
 _BARE_NUMBER = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)")
@@ -572,7 +577,26 @@ def _is_bare_number(value: Any) -> bool:
     return isinstance(text, str) and _BARE_NUMBER.fullmatch(text.strip()) is not None
 
 
+def _spelled_like(written: str, snake: str) -> str:
+    """``snake`` in the spelling ``written`` uses: ``pool-recycle`` asks for ``max-lifetime``,
+    ``poolRecycle`` for ``maxLifetime``."""
+    if "-" in written:
+        return snake.replace("_", "-")
+    if any(letter.isupper() for letter in written):
+        head, *rest = snake.split("_")
+        return head + "".join(part.capitalize() for part in rest)
+    return snake
+
+
 def _data_source(node: Any, path: str) -> DataSourceConfig:
+    if isinstance(node, Mapping):
+        for key in node:
+            renamed = _RENAMED.get(_canonical(str(key)))
+            if renamed is not None:
+                new, why = renamed
+                raise ValidationError(
+                    f"{path}.{key}: {why}; rename the key to {_spelled_like(str(key), new)}"
+                )
     entries = _entries(node, path, set(_FIELDS))
     given: dict[str, Any] = {}
     for canonical, (key, value) in entries.items():
@@ -740,8 +764,8 @@ def _duration(value: Any, path: str) -> timedelta:
 
 
 def _seconds(value: Any, canonical: str, path: str) -> float | int:
-    """``pool-timeout`` or ``pool-recycle``: an ISO-8601 duration, as the seconds
-    `DataSourceConfig` takes. ``pool-recycle`` is whole seconds: a fraction is refused, never
+    """``pool-timeout`` or ``max-lifetime``: an ISO-8601 duration, as the seconds
+    `DataSourceConfig` takes. ``max-lifetime`` is whole seconds: a fraction is refused, never
     rounded."""
     example, was = _POOL_DURATIONS[canonical]
     refusal = f"must be an ISO-8601 duration such as {example}"
@@ -755,7 +779,7 @@ def _seconds(value: Any, canonical: str, path: str) -> float | int:
                 "refused, not rounded"
             )
         seconds = nanos // _NANOS_PER_SECOND
-        if canonical == "pool_recycle" and seconds <= 0:
+        if canonical == "max_lifetime" and seconds <= 0:
             # Refused here rather than by `DataSourceConfig`, whose message suggests seconds:
             # a file writes a duration.
             raise ValidationError(

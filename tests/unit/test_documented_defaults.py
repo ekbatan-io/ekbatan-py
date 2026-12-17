@@ -28,7 +28,7 @@ def test_the_pool_defaults_the_setup_page_tabulates() -> None:
     assert pool.pool_size == 10
     assert pool.max_overflow == 0
     assert pool.pool_timeout == 30.0
-    assert pool.pool_recycle == 1800
+    assert pool.max_lifetime == 1800
     assert pool.pool_pre_ping is True
 
 

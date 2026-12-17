@@ -44,7 +44,7 @@ EXPECTED = ShardingConfig(
                             pool_size=20,
                             pool_pre_ping=False,
                             pool_timeout=7.5,
-                            pool_recycle=2700,
+                            max_lifetime=2700,
                             data_source_properties={
                                 "connect_timeout": 10,
                                 "ssl": {"capath": "/etc/ssl/certs"},
@@ -83,7 +83,7 @@ ekbatan:
                 pool-size: 20
                 pool-pre-ping: false
                 pool-timeout: PT7.5S
-                pool-recycle: PT45M
+                max-lifetime: PT45M
                 data-source-properties:
                   connect_timeout: 10
                   ssl: {capath: /etc/ssl/certs}
@@ -114,7 +114,7 @@ password = "${DB_PASSWORD}"
 pool_size = 20
 pool_pre_ping = false
 pool_timeout = "PT7.5S"
-pool_recycle = "PT45M"
+max_lifetime = "PT45M"
 
 [ekbatan.sharding.groups.members.configs.primary-config.data-source-properties]
 connect_timeout = 10
@@ -149,7 +149,7 @@ JSON = json.dumps(
                                         "poolSize": 20,
                                         "poolPrePing": False,
                                         "poolTimeout": "PT7.5S",
-                                        "poolRecycle": "PT45M",
+                                        "maxLifetime": "PT45M",
                                         "dataSourceProperties": {
                                             "connect_timeout": 10,
                                             "ssl": {"capath": "/etc/ssl/certs"},
@@ -197,7 +197,7 @@ password = %(ENV_DB_PASSWORD)s
 pool_size = 20
 pool_pre_ping = false
 pool_timeout = PT7.5S
-pool_recycle = PT45M
+max_lifetime = PT45M
 
 [ekbatan.sharding.groups.0.members.0.configs.primaryConfig.data-source-properties]
 connect_timeout = 10
@@ -627,16 +627,16 @@ TIMEOUT_REFUSED = (
     "must be an ISO-8601 duration such as PT30S; a bare number is refused "
     "(it used to mean seconds: 30 is PT30S)"
 )
-RECYCLE_REFUSED = (
+LIFETIME_REFUSED = (
     "must be an ISO-8601 duration such as PT30M; a bare number is refused "
     "(it used to mean seconds: 1800 is PT30M)"
 )
 
 
-def with_pool(timeout: str = "PT7.5S", recycle: str = "PT45M") -> str:
+def with_pool(timeout: str = "PT7.5S", lifetime: str = "PT45M") -> str:
     """`YAML`, its primary pool's two durations written as given."""
     return YAML.replace("pool-timeout: PT7.5S", f"pool-timeout: {timeout}").replace(
-        "pool-recycle: PT45M", f"pool-recycle: {recycle}"
+        "max-lifetime: PT45M", f"max-lifetime: {lifetime}"
     )
 
 
@@ -671,11 +671,11 @@ def test_pool_timeout_reads_an_iso_8601_duration_as_seconds(tmp_path, written, s
         ("PT1S", 1),
     ],
 )
-def test_pool_recycle_reads_an_iso_8601_duration_as_whole_seconds(tmp_path, written, seconds):
-    recycle = primary(loaded(tmp_path, "e.yaml", with_pool(recycle=written))).pool_recycle
+def test_max_lifetime_reads_an_iso_8601_duration_as_whole_seconds(tmp_path, written, seconds):
+    lifetime = primary(loaded(tmp_path, "e.yaml", with_pool(lifetime=written))).max_lifetime
 
-    assert recycle == seconds
-    assert type(recycle) is int
+    assert lifetime == seconds
+    assert type(lifetime) is int
 
 
 @pytest.mark.parametrize("written", ["30", "2.5", '"30"', "'2.5'", "-5", "'.5'"])
@@ -694,17 +694,17 @@ def test_pool_timeout_refuses_other_text_without_a_word_about_numbers(tmp_path, 
 
 
 @pytest.mark.parametrize("written", ["1800", "1800.0", '"1800"'])
-def test_pool_recycle_refuses_a_bare_number_saying_what_it_used_to_mean(tmp_path, written):
-    message = refused(tmp_path, "e.yaml", with_pool(recycle=written))
+def test_max_lifetime_refuses_a_bare_number_saying_what_it_used_to_mean(tmp_path, written):
+    message = refused(tmp_path, "e.yaml", with_pool(lifetime=written))
 
-    assert message == f"{PRIMARY}.pool-recycle: {RECYCLE_REFUSED}"
+    assert message == f"{PRIMARY}.max-lifetime: {LIFETIME_REFUSED}"
 
 
 @pytest.mark.parametrize("written", ["30m", "half an hour"])
-def test_pool_recycle_refuses_other_text_without_a_word_about_numbers(tmp_path, written):
-    message = refused(tmp_path, "e.yaml", with_pool(recycle=written))
+def test_max_lifetime_refuses_other_text_without_a_word_about_numbers(tmp_path, written):
+    message = refused(tmp_path, "e.yaml", with_pool(lifetime=written))
 
-    assert message == f"{PRIMARY}.pool-recycle: must be an ISO-8601 duration such as PT30M"
+    assert message == f"{PRIMARY}.max-lifetime: must be an ISO-8601 duration such as PT30M"
 
 
 @pytest.mark.parametrize(
@@ -728,16 +728,16 @@ def test_a_bare_number_is_refused_in_every_format_and_from_a_placeholder(tmp_pat
 
 
 @pytest.mark.parametrize("written", ["PT1.5S", "PT0.5S", "PT1.000000001S", "PT-0.5S"])
-def test_pool_recycle_refuses_a_fraction_of_a_second_rather_than_rounding(tmp_path, written):
-    message = refused(tmp_path, "e.yaml", with_pool(recycle=written))
+def test_max_lifetime_refuses_a_fraction_of_a_second_rather_than_rounding(tmp_path, written):
+    message = refused(tmp_path, "e.yaml", with_pool(lifetime=written))
 
     assert message == (
-        f"{PRIMARY}.pool-recycle: must be whole seconds, such as PT30M; "
+        f"{PRIMARY}.max-lifetime: must be whole seconds, such as PT30M; "
         "a fraction of a second is refused, not rounded"
     )
 
 
-RECYCLE_NOT_POSITIVE = (
+LIFETIME_NOT_POSITIVE = (
     "must be positive; zero would make SQLAlchemy open a new connection for every use, and a "
     "negative duration would make it never replace one; for practically no limit, write a long "
     "duration such as P30D"
@@ -745,31 +745,64 @@ RECYCLE_NOT_POSITIVE = (
 
 
 @pytest.mark.parametrize("written", ["PT0S", "P0D", "PT-1S", "-PT1S", "-P30D"])
-def test_pool_recycle_refuses_zero_and_a_negative_duration(tmp_path, written):
+def test_max_lifetime_refuses_zero_and_a_negative_duration(tmp_path, written):
     """SQLAlchemy reads 0 as "replace the connection at every checkout" and a negative number as
     "never replace it"; a file says which with a duration, P30D for practically no limit."""
-    message = refused(tmp_path, "e.yaml", with_pool(recycle=written))
+    message = refused(tmp_path, "e.yaml", with_pool(lifetime=written))
 
-    assert message == f"{PRIMARY}.pool-recycle: {RECYCLE_NOT_POSITIVE}"
+    assert message == f"{PRIMARY}.max-lifetime: {LIFETIME_NOT_POSITIVE}"
 
 
 @pytest.mark.parametrize(
     ("name", "text", "key"),
     [
-        ("e.yaml", with_pool(recycle="PT0S"), "pool-recycle"),
-        ("e.toml", TOML.replace('pool_recycle = "PT45M"', 'pool_recycle = "PT0S"'), "pool_recycle"),
-        ("e.json", JSON.replace('"poolRecycle": "PT45M"', '"poolRecycle": "PT0S"'), "poolRecycle"),
-        ("e.ini", INI.replace("pool_recycle = PT45M", "pool_recycle = PT0S"), "pool_recycle"),
-        ("e.yaml", with_pool(recycle="${POOL_RECYCLE:-PT0S}"), "pool-recycle"),
+        ("e.yaml", with_pool(lifetime="PT0S"), "max-lifetime"),
+        ("e.toml", TOML.replace('max_lifetime = "PT45M"', 'max_lifetime = "PT0S"'), "max_lifetime"),
+        ("e.json", JSON.replace('"maxLifetime": "PT45M"', '"maxLifetime": "PT0S"'), "maxLifetime"),
+        ("e.ini", INI.replace("max_lifetime = PT45M", "max_lifetime = PT0S"), "max_lifetime"),
+        ("e.yaml", with_pool(lifetime="${MAX_LIFETIME:-PT0S}"), "max-lifetime"),
     ],
 )
-def test_a_zero_pool_recycle_is_refused_in_every_format_and_from_a_placeholder(
+def test_a_zero_max_lifetime_is_refused_in_every_format_and_from_a_placeholder(
     tmp_path, name, text, key
 ):
     message = refused(tmp_path, name, text)
 
     assert message.startswith(f"{name}: ekbatan.sharding."), message
-    assert message.endswith(f".{key}: {RECYCLE_NOT_POSITIVE}"), message
+    assert message.endswith(f".{key}: {LIFETIME_NOT_POSITIVE}"), message
+
+
+RENAMED = (
+    "pool_recycle is now max_lifetime, with the same meaning: how old a connection may get "
+    "before it is replaced; rename the key to "
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "old", "new"),
+    [
+        ("e.yaml", YAML.replace("max-lifetime:", "pool-recycle:"), "pool-recycle", "max-lifetime"),
+        ("e.yaml", YAML.replace("max-lifetime:", "poolRecycle:"), "poolRecycle", "maxLifetime"),
+        ("e.yaml", YAML.replace("max-lifetime:", "pool_recycle:"), "pool_recycle", "max_lifetime"),
+        ("e.toml", TOML.replace("max_lifetime", "pool_recycle"), "pool_recycle", "max_lifetime"),
+        ("e.json", JSON.replace('"maxLifetime":', '"poolRecycle":'), "poolRecycle", "maxLifetime"),
+        ("e.ini", INI.replace("max_lifetime =", "pool_recycle ="), "pool_recycle", "max_lifetime"),
+    ],
+)
+def test_the_old_name_pool_recycle_is_refused_naming_the_new_one(tmp_path, name, text, old, new):
+    """Renamed, not dropped: a file that still says ``pool-recycle`` stops at startup and is told
+    the key's new name in the spelling it used, rather than being called unknown."""
+    message = refused(tmp_path, name, text)
+
+    assert message.startswith(f"{name}: ekbatan.sharding."), message
+    assert message.endswith(f".{old}: {RENAMED}{new}"), message
+
+
+def test_the_old_name_is_refused_even_beside_the_new_one(tmp_path):
+    both = "max-lifetime: PT45M\n                pool-recycle: PT1H"
+    text = YAML.replace("max-lifetime: PT45M", both)
+
+    assert refused(tmp_path, "e.yaml", text) == f"{PRIMARY}.pool-recycle: {RENAMED}max-lifetime"
 
 
 @pytest.mark.parametrize("written", ["PT0S", "PT-5S", "-PT0.5S"])
@@ -787,7 +820,7 @@ def test_a_pool_timeout_too_long_for_a_number_is_refused_with_its_path(tmp_path)
 
 def test_a_pool_duration_takes_a_placeholder_in_every_style(tmp_path):
     text = with_pool(timeout="${POOL_TIMEOUT:-PT10S}")
-    ini = INI.replace("pool_recycle = PT45M", "pool_recycle = %(ENV_POOL_RECYCLE)s")
+    ini = INI.replace("max_lifetime = PT45M", "max_lifetime = %(ENV_MAX_LIFETIME)s")
 
     assert primary(loaded(tmp_path, "e.yaml", text)).pool_timeout == 10.0
     assert (
@@ -795,7 +828,7 @@ def test_a_pool_duration_takes_a_placeholder_in_every_style(tmp_path):
         == 2.0
     )
     assert (
-        primary(loaded(tmp_path, "e.ini", ini, {**ENV, "POOL_RECYCLE": "PT1H"})).pool_recycle
+        primary(loaded(tmp_path, "e.ini", ini, {**ENV, "MAX_LIFETIME": "PT1H"})).max_lifetime
         == 3600
     )
 
@@ -815,7 +848,7 @@ def test_driver_settings_keep_the_drivers_own_unit(tmp_path):
 def test_a_pool_left_out_of_the_file_keeps_the_code_defaults(tmp_path):
     jobs = loaded(tmp_path, "e.yaml", YAML).groups[0].members[0].configs["jobsConfig"]
 
-    assert (jobs.pool_timeout, jobs.pool_recycle) == (30.0, 1800)
+    assert (jobs.pool_timeout, jobs.max_lifetime) == (30.0, 1800)
 
 
 # -- errors never show a value ---------------------------------------------------------------

@@ -39,7 +39,7 @@ def file_for(form: str, url: str, username: str | None, setting: tuple[str, str]
         "url": url,
         "pool-size": 3,
         "pool-timeout": "PT7.5S",
-        "pool-recycle": "PT45M",
+        "max-lifetime": "PT45M",
     }
     if username is not None:
         source["username"] = username
@@ -128,7 +128,7 @@ def test_a_layout_from_a_file_logs_in_migrates_and_connects(backend, request, tm
 
     layout = load_sharding_config(config_file, environ={"TEST_DB_PASSWORD": password or ""})
     primary = layout.groups[0].members[0].primary_config()
-    assert (primary.pool_timeout, primary.pool_recycle) == (7.5, 2700)
+    assert (primary.pool_timeout, primary.max_lifetime) == (7.5, 2700)
     migrate(layout, migrations)
     registry = DatabaseRegistry.from_config(layout)
     try:

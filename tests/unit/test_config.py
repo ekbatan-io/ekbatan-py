@@ -99,23 +99,30 @@ def test_a_timeout_that_would_never_wait_is_refused(timeout):
         a_source(pool_timeout=timeout)
 
 
-@pytest.mark.parametrize("recycle", [0, -1, -1800])
-def test_a_recycle_time_that_is_not_positive_is_refused(recycle):
+@pytest.mark.parametrize("lifetime", [0, -1, -1800])
+def test_a_max_lifetime_that_is_not_positive_is_refused(lifetime):
     """SQLAlchemy reads 0 as "a new connection for every use" and a negative number as "never
     replace one": neither is what a maximum age says, so both are refused, with the way to ask
     for practically no limit."""
     with pytest.raises(ValidationError) as refused:
-        a_source(pool_recycle=recycle)
+        a_source(max_lifetime=lifetime)
 
     assert str(refused.value) == (
-        f"pool_recycle must be positive, got {recycle}: zero would make SQLAlchemy open a new "
+        f"max_lifetime must be positive, got {lifetime}: zero would make SQLAlchemy open a new "
         "connection for every use, and a negative value would make it never replace one; for "
         "practically no limit, give a long time, such as 2592000 seconds (30 days)"
     )
 
 
-def test_a_long_recycle_time_is_how_to_ask_for_practically_no_limit():
-    assert a_source(pool_recycle=2592000).pool_recycle == 2592000
+def test_a_long_max_lifetime_is_how_to_ask_for_practically_no_limit():
+    assert a_source(max_lifetime=2592000).max_lifetime == 2592000
+
+
+def test_the_old_keyword_pool_recycle_fails_as_python_fails_any_unknown_keyword():
+    """The builder's ``pool_recycle()`` and a config file's ``pool-recycle`` name the new
+    setting; the constructor keeps Python's own refusal, which names the keyword."""
+    with pytest.raises(TypeError, match="pool_recycle"):
+        a_source(pool_recycle=1800)
 
 
 def test_the_defaults_build():

@@ -12,7 +12,7 @@ import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, fields
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, ClassVar, Self
+from typing import TYPE_CHECKING, Any, ClassVar, NoReturn, Self
 
 from ._credentials import require_none_in
 from ._redact import HIDDEN, redact_url
@@ -36,6 +36,13 @@ __all__ = [
 
 _DIALECTS = {"postgresql": "postgres", "mysql": "mysql", "mariadb": "mariadb", "sqlite": "sqlite"}
 
+#: Why ``pool_recycle`` is refused, in code and in a config file: the setting was renamed, and
+#: an old name that quietly did nothing would leave a pool its operator believes is tuned.
+_RENAMED_POOL_RECYCLE = (
+    "pool_recycle is now max_lifetime, with the same meaning: how old a connection may get "
+    "before it is replaced"
+)
+
 
 @dataclass(frozen=True, kw_only=True, repr=False)
 class DataSourceConfig:
@@ -51,6 +58,9 @@ class DataSourceConfig:
     when the driver supplies the user, ``password`` for a login that has none. A blank username is
     refused - it is far more often an unset variable than a choice - while the empty string stays
     a valid password.
+
+    ``max_lifetime`` is how old a connection may get, in seconds, before it is replaced - what
+    SQLAlchemy calls ``pool_recycle``, to which it is handed.
 
     ``data_source_properties`` are extra settings handed to the driver exactly as given - a number
     stays a number, a group stays a group - such as a client key's ``sslpassword`` or PyMySQL's
@@ -68,7 +78,7 @@ class DataSourceConfig:
     pool_size: int = 10
     max_overflow: int = 0
     pool_timeout: float = 30.0
-    pool_recycle: int = 1800
+    max_lifetime: int = 1800
     pool_pre_ping: bool = True
     data_source_properties: Mapping[str, object] = field(default_factory=dict)
     echo: bool = False
@@ -91,9 +101,9 @@ class DataSourceConfig:
             raise ValidationError(f"max_overflow cannot be negative, got {self.max_overflow}")
         if self.pool_timeout <= 0:
             raise ValidationError(f"pool_timeout must be positive, got {self.pool_timeout}")
-        if self.pool_recycle <= 0:
+        if self.max_lifetime <= 0:
             raise ValidationError(
-                f"pool_recycle must be positive, got {self.pool_recycle}: zero would make "
+                f"max_lifetime must be positive, got {self.max_lifetime}: zero would make "
                 "SQLAlchemy open a new connection for every use, and a negative value would make "
                 "it never replace one; for practically no limit, give a long time, such as "
                 "2592000 seconds (30 days)"
@@ -442,8 +452,9 @@ def _checked_properties(properties: Mapping[str, object]) -> dict[str, object]:
 class DataSourceConfigBuilder:
     """Fluent builder for :class:`DataSourceConfig`. Obtain via :meth:`DataSourceConfig.builder`.
 
-    The setters are the pool's own names - SQLAlchemy's, where Java's are Hikari's - and a
-    setter left uncalled leaves the dataclass default in place.
+    The setters are the pool's own names - SQLAlchemy's, where Java's are Hikari's, but
+    ``max_lifetime`` for SQLAlchemy's ``pool_recycle`` - and a setter left uncalled leaves the
+    dataclass default in place.
     """
 
     __slots__ = ("_given",)
@@ -479,9 +490,15 @@ class DataSourceConfigBuilder:
         self._given["pool_timeout"] = pool_timeout
         return self
 
-    def pool_recycle(self, pool_recycle: int) -> Self:
-        self._given["pool_recycle"] = pool_recycle
+    def max_lifetime(self, max_lifetime: int) -> Self:
+        """How old a connection may get, in seconds, before the pool replaces it; more than
+        zero. SQLAlchemy calls it ``pool_recycle``."""
+        self._given["max_lifetime"] = max_lifetime
         return self
+
+    def pool_recycle(self, pool_recycle: int) -> NoReturn:
+        """Refused: the setting is :meth:`max_lifetime` now, with the same meaning."""
+        raise ValidationError(f"{_RENAMED_POOL_RECYCLE}; call max_lifetime() instead")
 
     def pool_pre_ping(self, pool_pre_ping: bool) -> Self:
         self._given["pool_pre_ping"] = pool_pre_ping
