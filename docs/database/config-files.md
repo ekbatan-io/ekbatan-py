@@ -295,9 +295,10 @@ primary-config:
 - **A bare number is refused**, quoted or not: `pool-timeout: 30` and `pool-timeout: "30"` both
   stop the load, naming the key. A number says nothing about its unit. A short form such as `30s`
   is refused too.
-- The letters may be lowercase (`pt30s`), a fraction may follow a comma (`PT0,5S`), and a
-  duration may be negative where the setting allows it: `pool-recycle: PT-1S` never retires a
-  connection.
+- The letters may be lowercase (`pt30s`), and a fraction may follow a comma (`PT0,5S`).
+- **`pool-recycle` must be more than zero.** SQLAlchemy reads zero as "open a new connection for
+  every use" and a negative time as "never replace one", so both stop the load. For practically
+  no limit, write a long duration, such as `P30D`.
 - **Nothing is rounded.** `pool-recycle` is kept in whole seconds, so `PT1.5S` there is refused.
   The jobs' and the event handler's durations are kept to the microsecond, so a finer fraction is
   refused too.

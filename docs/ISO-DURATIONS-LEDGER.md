@@ -20,7 +20,7 @@
 | Key | Read into | Before | Now |
 |---|---|---|---|
 | `pool-timeout` (datasource) | `DataSourceConfig.pool_timeout`, float seconds | bare number of seconds | ISO; exact to the nanosecond |
-| `pool-recycle` (datasource) | `DataSourceConfig.pool_recycle`, int seconds | bare whole number of seconds | ISO; a fraction of a second refused |
+| `pool-recycle` (datasource) | `DataSourceConfig.pool_recycle`, int seconds | bare whole number of seconds | ISO; a fraction of a second refused; since EKB-0627 zero and a negative duration refused too |
 | `jobs.polling-interval`, `heartbeat-interval`, `shutdown-max-wait` | `JobsConfig`, `timedelta` | ISO | ISO; a fraction finer than a microsecond refused (was rounded) |
 | `local-event-handler.fanout-poll-delay`, `handling-poll-delay`, `handling-max-backoff-cap`, `handling-retention-window` | `LocalEventHandlerConfig`, `timedelta` | ISO | as the jobs' |
 | db-scheduler package | - | reads no config file | nothing to do |

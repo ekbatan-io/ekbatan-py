@@ -1840,3 +1840,23 @@ records in EKB-0620. The ledger is [ISO-DURATIONS-LEDGER.md](ISO-DURATIONS-LEDGE
     file with `pool-timeout: 30` or `pool-recycle: 1800` now stops at startup.
     With the number set, the note for older files now says "Before 0.3.0" (the user's choice),
     where item 9 had left it out.
+
+## pool_recycle refuses zero and a negative value (EKB-0627-)
+
+The user's yes on 2026-12-18 to refusing a zero `pool_recycle`, after a run showed what
+SQLAlchemy 2.1.9 does with it: a `QueuePool` given `pool_recycle=0` opened 4 connections for 3
+uses. It replaces a connection at checkout once its age is past the setting, and only when the
+setting is above -1, so zero means a new connection for every use and -1 or less means never.
+Code and tests in EKB-0627; docs, website and these records in EKB-0628.
+
+1. **A negative value is refused too.** It reads as "never replace a connection", which the file
+   reader used to pass on from `PT-1S` (item 6 of "Durations in ISO-8601" above, now reversed for
+   this key). One rule, "more than zero", leaves no number with a hidden meaning, and practically
+   no limit is a long time: 2592000 seconds in code, `P30D` in a file. Not taken: keeping -1 as
+   "never".
+2. **A file's refusal is the reader's own**, so it names the key's path and suggests a duration
+   (`P30D`), where `DataSourceConfig`'s message suggests seconds. It is checked after the
+   whole-seconds rule, so `PT-0.5S` still gets the fraction message. Not taken: one message for
+   both, which would tell a file to write seconds.
+3. **The docs no longer say a duration may be negative where the setting allows it**: no setting
+   allows one now.

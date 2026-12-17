@@ -97,7 +97,7 @@ optional; it labels the member's spans and log lines.
 | `pool_size` | 10 | connections kept |
 | `max_overflow` | 0 | connections beyond `pool_size`. Zero is deliberate - see below |
 | `pool_timeout` | 30.0 | seconds to wait for a connection while all are in use - not for opening one, see [Opening a connection](#opening-a-connection); in a config file a duration, `PT30S` |
-| `pool_recycle` | 1800 | retire a connection after this many seconds; in a config file a duration, `PT30M` |
+| `pool_recycle` | 1800 | retire a connection after this many seconds, more than zero; in a config file a duration, `PT30M` |
 | `pool_pre_ping` | True | check a connection is alive before handing it out |
 | `data_source_properties` | `{}` | extra driver settings, handed over as given |
 | `echo` | False | log every statement |
@@ -110,6 +110,10 @@ rather than as hidden latency.
 
 A connection is retired by age (`pool_recycle`), not by how long it has been idle. There is no
 setting for a minimum number of idle connections.
+
+`pool_recycle` must be more than zero. SQLAlchemy reads zero as "open a new connection for every
+use" and a negative number as "never replace one", so both are refused. For practically no limit,
+give a long time: `2592000` seconds is 30 days, `P30D` in a config file.
 
 ### The login
 
