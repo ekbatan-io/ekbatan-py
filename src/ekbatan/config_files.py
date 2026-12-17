@@ -754,7 +754,16 @@ def _seconds(value: Any, canonical: str, path: str) -> float | int:
                 f"{path}: must be whole seconds, such as {example}; a fraction of a second is "
                 "refused, not rounded"
             )
-        return nanos // _NANOS_PER_SECOND
+        seconds = nanos // _NANOS_PER_SECOND
+        if canonical == "pool_recycle" and seconds <= 0:
+            # Refused here rather than by `DataSourceConfig`, whose message suggests seconds:
+            # a file writes a duration.
+            raise ValidationError(
+                f"{path}: must be positive; zero would make SQLAlchemy open a new connection for "
+                "every use, and a negative duration would make it never replace one; for "
+                "practically no limit, write a long duration such as P30D"
+            )
+        return seconds
     try:
         return nanos / _NANOS_PER_SECOND
     except OverflowError:

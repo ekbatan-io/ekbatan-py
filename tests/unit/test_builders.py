@@ -101,6 +101,12 @@ def test_the_constructors_checks_still_run():
         DataSourceConfig.builder().url(URL).pool_size(0).build()
 
 
+@pytest.mark.parametrize("recycle", [0, -1])
+def test_the_builder_refuses_a_recycle_time_that_is_not_positive(recycle):
+    with pytest.raises(ValidationError, match=f"pool_recycle must be positive, got {recycle}"):
+        DataSourceConfig.builder().url(URL).pool_recycle(recycle).build()
+
+
 # -- ShardMemberConfig --------------------------------------------------------------------------
 
 

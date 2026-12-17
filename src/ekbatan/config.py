@@ -91,6 +91,13 @@ class DataSourceConfig:
             raise ValidationError(f"max_overflow cannot be negative, got {self.max_overflow}")
         if self.pool_timeout <= 0:
             raise ValidationError(f"pool_timeout must be positive, got {self.pool_timeout}")
+        if self.pool_recycle <= 0:
+            raise ValidationError(
+                f"pool_recycle must be positive, got {self.pool_recycle}: zero would make "
+                "SQLAlchemy open a new connection for every use, and a negative value would make "
+                "it never replace one; for practically no limit, give a long time, such as "
+                "2592000 seconds (30 days)"
+            )
         # Unlike some pool implementations this refuses rather than logging and carrying on.
         # A knob that silently disables itself is a knob an operator believes is set.
         dialect = self.dialect  # raises here if the URL names something unsupported

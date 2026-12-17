@@ -668,9 +668,7 @@ def test_pool_timeout_reads_an_iso_8601_duration_as_seconds(tmp_path, written, s
         ("PT90S", 90),
         ("P7D", 604800),
         ("PT1.000S", 1),
-        # SQLAlchemy's "never retire a connection": the key has no range rule of its own.
-        ("PT-1S", -1),
-        ("-PT1S", -1),
+        ("PT1S", 1),
     ],
 )
 def test_pool_recycle_reads_an_iso_8601_duration_as_whole_seconds(tmp_path, written, seconds):
@@ -737,6 +735,41 @@ def test_pool_recycle_refuses_a_fraction_of_a_second_rather_than_rounding(tmp_pa
         f"{PRIMARY}.pool-recycle: must be whole seconds, such as PT30M; "
         "a fraction of a second is refused, not rounded"
     )
+
+
+RECYCLE_NOT_POSITIVE = (
+    "must be positive; zero would make SQLAlchemy open a new connection for every use, and a "
+    "negative duration would make it never replace one; for practically no limit, write a long "
+    "duration such as P30D"
+)
+
+
+@pytest.mark.parametrize("written", ["PT0S", "P0D", "PT-1S", "-PT1S", "-P30D"])
+def test_pool_recycle_refuses_zero_and_a_negative_duration(tmp_path, written):
+    """SQLAlchemy reads 0 as "replace the connection at every checkout" and a negative number as
+    "never replace it"; a file says which with a duration, P30D for practically no limit."""
+    message = refused(tmp_path, "e.yaml", with_pool(recycle=written))
+
+    assert message == f"{PRIMARY}.pool-recycle: {RECYCLE_NOT_POSITIVE}"
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "key"),
+    [
+        ("e.yaml", with_pool(recycle="PT0S"), "pool-recycle"),
+        ("e.toml", TOML.replace('pool_recycle = "PT45M"', 'pool_recycle = "PT0S"'), "pool_recycle"),
+        ("e.json", JSON.replace('"poolRecycle": "PT45M"', '"poolRecycle": "PT0S"'), "poolRecycle"),
+        ("e.ini", INI.replace("pool_recycle = PT45M", "pool_recycle = PT0S"), "pool_recycle"),
+        ("e.yaml", with_pool(recycle="${POOL_RECYCLE:-PT0S}"), "pool-recycle"),
+    ],
+)
+def test_a_zero_pool_recycle_is_refused_in_every_format_and_from_a_placeholder(
+    tmp_path, name, text, key
+):
+    message = refused(tmp_path, name, text)
+
+    assert message.startswith(f"{name}: ekbatan.sharding."), message
+    assert message.endswith(f".{key}: {RECYCLE_NOT_POSITIVE}"), message
 
 
 @pytest.mark.parametrize("written", ["PT0S", "PT-5S", "-PT0.5S"])

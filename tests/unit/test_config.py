@@ -99,6 +99,25 @@ def test_a_timeout_that_would_never_wait_is_refused(timeout):
         a_source(pool_timeout=timeout)
 
 
+@pytest.mark.parametrize("recycle", [0, -1, -1800])
+def test_a_recycle_time_that_is_not_positive_is_refused(recycle):
+    """SQLAlchemy reads 0 as "a new connection for every use" and a negative number as "never
+    replace one": neither is what a maximum age says, so both are refused, with the way to ask
+    for practically no limit."""
+    with pytest.raises(ValidationError) as refused:
+        a_source(pool_recycle=recycle)
+
+    assert str(refused.value) == (
+        f"pool_recycle must be positive, got {recycle}: zero would make SQLAlchemy open a new "
+        "connection for every use, and a negative value would make it never replace one; for "
+        "practically no limit, give a long time, such as 2592000 seconds (30 days)"
+    )
+
+
+def test_a_long_recycle_time_is_how_to_ask_for_practically_no_limit():
+    assert a_source(pool_recycle=2592000).pool_recycle == 2592000
+
+
 def test_the_defaults_build():
     config = a_source()
 
