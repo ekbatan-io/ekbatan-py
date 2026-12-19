@@ -1682,11 +1682,11 @@ at all, and an operator moving across should know which:
 | `dataSourceProperties` | `data_source_properties` | values reach the driver as given rather than as text, and groups and lists are allowed - see below |
 | `driverClassName` | the url's `+driver` | `postgresql+psycopg`, not a separate class name |
 | `maximumPoolSize` | `pool_size` + `max_overflow` | SQLAlchemy splits the ceiling in two and this port leaves the split visible, because an operator tuning a pool needs to see the knobs their own tooling reports on |
-| `poolTimeout` | `pool_timeout` | the wait for a free connection, which Hikari calls `connectionTimeout`; Java's config has it since 1.3.1 |
+| `poolTimeout` | `pool_timeout` | the wait for a free connection, which Hikari calls `connectionTimeout`; Java's config has it since 1.3.2 |
+| `maxLifetime` | `max_lifetime` | a connection's maximum age, 30 minutes when left out on both sides; handed to SQLAlchemy as `pool_recycle`; Java's config has it since 1.3.2 and refuses less than 30 seconds, HikariCP's floor, where this one takes any whole number of seconds above zero |
 | `minimumIdle` | **none** | `QueuePool` keeps `pool_size` connections and has no separate floor; there is nothing to set |
 | `idleTimeout` | **none** | `max_lifetime` is the closest and is *not* the same thing - it caps a connection's total age, not how long it may sit unused |
 | `leakDetectionThreshold` | **none** | SQLAlchemy has no borrowed-too-long warning. A connection held past a threshold goes unreported here |
-| - | `max_lifetime` | maximum age, which Hikari calls `maxLifetime` and this config does not expose |
 | - | `pool_pre_ping` | liveness check on checkout |
 
 The two that cost something are `idleTimeout` and `leakDetectionThreshold`. Neither is a rename
