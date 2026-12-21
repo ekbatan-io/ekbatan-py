@@ -205,9 +205,10 @@ and the value forms above are the JSON a Java service built on Ekbatan reads and
 two can handle each other's events - see
 [Running beside a Java service](../beside-java.md#event-payloads).
 
-**Every JSON number is read as a `Decimal`**, so nothing is lost on the way in. One database is
-the exception: MySQL's `JSON` type stores a number with a fraction as a double, so `50.00` comes
-back `50.0` there.
+**Every JSON number is read as a `Decimal`**, so nothing is lost on the way in. On MySQL too: the
+event tables keep their JSON as text there, because MySQL's `JSON` type stores a number with a
+fraction as a double and gives `50.00` back as `50.0` - see
+[`events`](../database/tables/events.md#why-the-json-columns-are-text-on-mysql).
 
 Enums travel by name - an ordinal changes meaning the moment somebody inserts a member in the
 middle, and nothing about that change looks dangerous at the time.

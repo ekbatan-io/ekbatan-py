@@ -1886,3 +1886,47 @@ EKB-0630.
    was renamed. Rewriting a recorded output by hand would show a run that never happened.
 5. **Older records keep the old name**: the sections above, the ISO-durations ledger (one note
    added to its row) and the dracula entries (a note that the name changed).
+
+## The event tables are text on MySQL (EKB-0633-)
+
+The user's decision on 2026-12-21, for Java, Python and Rust alike: on MySQL the two event
+tables keep `action_params` and `payload` as `LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`
+with a `JSON_VALID` check, because MySQL's `JSON` type keeps every number with a fraction as a
+double (`120.50` came back `120.5`). Code, tests, the suite's migrations and the six MySQL
+examples in EKB-0633; docs, website, the maintainer skill and this record in EKB-0634.
+
+1. **The checks are named, at table level** (`ck_events_payload_json`, ...), where Java's and
+   Rust's DDL puts an unnamed check on each column. SQLAlchemy renders a column's check on every
+   database and ignores `ddl_if()` there, so PostgreSQL and SQLite would get it. Named because
+   MySQL wants a check's name unique in the whole database (both tables are in `eventlog`), and a
+   metadata whose naming convention uses `%(constraint_name)s` refuses an unnamed check.
+2. **`_create_rule`, not `ddl_if()`, keeps the checks to MySQL and MariaDB.** `Table.to_metadata()`
+   drops `ddl_if()`, and `emit_ddl` copies the tables for SQLite, which then got MySQL's check.
+   `_create_rule` is a private argument of SQLAlchemy 2.1 that the copy keeps. If it stops
+   working, the generated PostgreSQL and SQLite files change and `test_suite_migrations` fails.
+3. **MariaDB gets the same text column from the library.** MariaDB's own `JSON` is that column
+   (`longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin ... CHECK (json_valid(...))` on 11.4), so
+   nothing changes there but the check's name. The six MariaDB examples keep `JSON`.
+4. **The test-suite generator builds the event tables again from their helpers** instead of
+   copying them with `to_metadata()`. The copy takes constraints from a set, so their order, and
+   with it the generated file, changed between processes: `test_suite_migrations` failed under
+   pytest and passed outside it.
+5. **The six MySQL examples were changed in `V0001__eventlog.sql`**, not given a `V0002`, as in
+   Java's examples. They are what a new application copies, and each file says it is
+   `emit_ddl(metadata, "mysql")` pasted. An application already running takes the ALTER on the
+   `events` page as its own next migration.
+6. **The documented upgrade names its checks** (`ADD CONSTRAINT ck_events_payload_json CHECK
+   (...)`), where Java's and Rust's docs put an unnamed check on each `MODIFY`. On MySQL 8.4.13
+   the named form leaves both tables the same as new ones (`SHOW CREATE TABLE` identical). The
+   unnamed form works too, but leaves `events_chk_1` and `events_chk_2`. Both forms were run on a
+   table holding an old row: that row keeps MySQL's text (`"newBalance": 120.5`), new rows are
+   exact, the handler gets `120.5` and `120.50`, and text that is not JSON is refused (3819).
+   `ALGORITHM=INPLACE` is refused for it (1845).
+7. **Two tests now expect the digits on MySQL too**: `test_outbox.py`'s
+   `..._keep_their_scale_except_on_mysql` is `..._keep_their_scale` and expects `50.00`
+   everywhere, and `test_events.py`'s chained-work test expects `12.50`. Both recorded MySQL's
+   rounding, which is what this change removes. `docs/parity-fix/J-json-domain.md` keeps the
+   old name: it records a past run.
+8. **Old tables keep working.** Before those two tests changed, the event, outbox and handler
+   tests ran on MySQL against the old `JSON` tables and passed (157 passed, 1 skipped): the
+   library reads and writes both forms the same way.

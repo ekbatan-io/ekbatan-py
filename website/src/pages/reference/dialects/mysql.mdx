@@ -77,6 +77,10 @@ What the column helpers in `ekbatan.schema` become on this database:
 `DATETIME(6)`, never a bare `DATETIME`: the bare form cuts times to whole seconds, and
 `event_date` is the outbox's only ordering key.
 
+`json_column()` is MySQL's `JSON`, which keeps a number with a fraction as a double: `120.50`
+reads back as `120.5`. That is why the event tables do not use it: their `action_params` and
+`payload` are text that must be JSON - see [`events`](/reference/tables/events/#why-the-json-columns-are-text-on-mysql).
+
 ## Domain tables
 
 Your own tables are yours to design, with two required columns. A repository checks for them

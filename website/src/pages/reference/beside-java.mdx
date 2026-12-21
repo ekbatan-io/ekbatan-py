@@ -111,8 +111,11 @@ three, so the type you declare the field with decides. Declare it `Instant`, `Lo
 - Java's text reads back the same way: `"...Z"` read into an `Instant` field gives the UTC
   digits, with no zone attached.
 
-One database bends numbers: MySQL's `JSON` column keeps a number with a fraction as a double, so
-`50.00` is streamed as `50.0` from a MySQL `events` table, whichever language wrote it.
+On MySQL the event tables keep `action_params` and `payload` as text, so `50.00` is streamed as
+`50.00` there too, whichever language wrote it. An `events` table made with MySQL's `JSON` type
+still turns it into `50.0`, because that type keeps a number with a fraction as a double;
+[Upgrading an existing MySQL database](/reference/tables/events/#upgrading-an-existing-mysql-database)
+moves it to text.
 
 The full rules for writing and reading a payload are on
 [Models and entities](/learn/models-and-entities/#modelevent).

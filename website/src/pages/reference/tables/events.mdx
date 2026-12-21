@@ -59,16 +59,18 @@ CREATE TABLE eventlog.events (
     namespace       VARCHAR(255) NOT NULL,
     action_id       CHAR(36)     NOT NULL,
     action_name     VARCHAR(255) NOT NULL,
-    action_params   JSON         NOT NULL,
+    action_params   LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
     started_date    DATETIME(6)  NOT NULL,
     completion_date DATETIME(6)  NOT NULL,
     model_id        VARCHAR(255),
     model_type      VARCHAR(255),
     event_type      VARCHAR(255),
-    payload         JSON,
+    payload         LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
     event_date      DATETIME(6)  NOT NULL,
     delivered       BOOL         NOT NULL,
-    PRIMARY KEY (id)
+    PRIMARY KEY (id),
+    CONSTRAINT ck_events_action_params_json CHECK (JSON_VALID(action_params)),
+    CONSTRAINT ck_events_payload_json CHECK (JSON_VALID(payload))
 );
 
 CREATE INDEX ix_events_action_id ON eventlog.events (action_id);
@@ -77,6 +79,53 @@ CREATE INDEX ix_events_undelivered ON eventlog.events (delivered, event_type, ev
 
 `DATETIME(6)`, not a bare `DATETIME`: MySQL's default silently cuts times to whole seconds, and
 an outbox whose only ordering key is a timestamp orders badly at one-second resolution.
+
+## Why the JSON columns are text on MySQL
+
+On MySQL and MariaDB, `action_params` and `payload` are text that must be JSON, not MySQL's `JSON`
+type.
+
+MySQL's `JSON` type keeps every number with a fraction as a double. So `120.50` comes back as
+`120.5`, digits past about the 17th are lost, and the keys come back in another order. Debezium
+reads the stored double, and sends a number of 10,000,000 or more, or below 0.001, as the
+double's full expansion: `12345678.91` arrives as `12345678.9100000001490116119384765625`. That
+was seen with Debezium 3.7.0's binlog reader.
+
+A text column keeps the JSON exactly as Ekbatan wrote it, and the `JSON_VALID` check refuses
+anything that is not JSON, as the `JSON` type did. `utf8mb4` keeps any text: a plain `LONGTEXT`
+takes the database's character set, and on a database whose default was `latin1` it refused
+Persian text. On MariaDB nothing changes: this is what MariaDB itself makes of `JSON`.
+
+It is cheaper, too. On MySQL 8.4 with 200,000 rows, writes were about 20% faster, reads about
+3 times faster, and the table 10% smaller than with `JSON`.
+
+## Upgrading an existing MySQL database
+
+Tables made with MySQL's `JSON` type move to text with this, as a migration of its own. It leaves
+both tables the same as new ones:
+
+```sql
+ALTER TABLE eventlog.events
+    MODIFY action_params LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    MODIFY payload       LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
+    ADD CONSTRAINT ck_events_action_params_json CHECK (JSON_VALID(action_params)),
+    ADD CONSTRAINT ck_events_payload_json CHECK (JSON_VALID(payload));
+ALTER TABLE eventlog.event_notifications
+    MODIFY action_params LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    MODIFY payload       LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
+    ADD CONSTRAINT ck_event_notifications_action_params_json CHECK (JSON_VALID(action_params)),
+    ADD CONSTRAINT ck_event_notifications_payload_json CHECK (JSON_VALID(payload));
+```
+
+- MySQL copies the table to do it, so writes to it wait while it runs. `ALGORITHM=INPLACE` is
+  refused.
+- Rows already there keep the text MySQL made of them:
+  `{"amount": 19.99, ..., "newBalance": 120.5}`. Rows written after it are exact.
+- Nothing else changes: Ekbatan already writes plain JSON text, so the ALTER alone is enough.
+- Debezium keeps streaming through it. The column's type in its messages changes from
+  `io.debezium.data.Json` to a plain string, and the Debezium transforms from Ekbatan for Java
+  accept both.
+- MariaDB needs nothing: its `JSON` already is this text column.
 
 ## Columns
 
@@ -132,7 +181,7 @@ The columns, their order and nullability are the same on every database. Where t
 | | PostgreSQL | MySQL and MariaDB |
 | --- | --- | --- |
 | `id`, `action_id` | `UUID` | `CHAR(36)`, the hyphenated text |
-| `action_params`, `payload` | `JSONB` | `JSON` |
+| `action_params`, `payload` | `JSONB` | `LONGTEXT` in `utf8mb4` with a `JSON_VALID` check - [why](#why-the-json-columns-are-text-on-mysql) |
 | the three times | `TIMESTAMP WITHOUT TIME ZONE` | `DATETIME(6)` |
 
 ### MariaDB's native UUID type

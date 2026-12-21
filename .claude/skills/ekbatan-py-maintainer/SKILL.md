@@ -54,6 +54,11 @@ the Java while porting go in an openspec change, not a code change.
   Say so wherever timestamps come up. Guide: `docs/database/multi-database.md#always-utc`.
 - Params and payload JSON is the text Java's default Jackson 3 mapper writes, byte for byte
   (camelCase keys, decimals as numbers); `ekbatan._json` and `parity-probes/G-domain-model/` hold it.
+- On MySQL and MariaDB the two event tables keep `action_params` and `payload` as
+  `LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin` with a named `JSON_VALID` check
+  (`_EventJson` and `_holds_json` in `ekbatan.schema`), never MySQL's `JSON`, which turns
+  `120.50` into `120.5`. `json_column()` stays `JSON` for application columns.
+  `tests/integration/test_eventlog_json_text.py` holds it.
 - The streaming envelope schemas, `src/ekbatan/streaming/ActionEvent.{avsc,proto,desc}`, are
   Java's byte for byte, and a test pins them. `tests/unit/test_streaming_robustness.py` holds the
   Avro and Protobuf readers to Java's generated ones on 62 inputs Java ran; when Java's schemas

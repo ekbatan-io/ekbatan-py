@@ -57,9 +57,11 @@ CREATE INDEX ix_event_notifications_due ON eventlog.event_notifications (next_re
 ### MySQL and MariaDB
 
 The same table, from the same definition. Only the types differ - `CHAR(36)` for the uuids,
-`DATETIME(6)` for the timestamps, `JSON` for the payloads - exactly as in
-[`events`](events.md). The due index is a composite one, because MySQL and
-MariaDB have no partial indexes:
+`DATETIME(6)` for the timestamps, text that must be JSON for `action_params` and `payload` -
+exactly as in [`events`](events.md), which says
+[why that is text](events.md#why-the-json-columns-are-text-on-mysql) and
+[how to move an existing database](events.md#upgrading-an-existing-mysql-database). The due
+index is a composite one, because MySQL and MariaDB have no partial indexes:
 
 ```sql
 CREATE DATABASE IF NOT EXISTS eventlog;
@@ -71,13 +73,13 @@ CREATE TABLE eventlog.event_notifications (
     namespace        VARCHAR(255) NOT NULL,
     action_id        CHAR(36)     NOT NULL,
     action_name      VARCHAR(255) NOT NULL,
-    action_params    JSON         NOT NULL,
+    action_params    LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
     started_date     DATETIME(6)  NOT NULL,
     completion_date  DATETIME(6)  NOT NULL,
     model_id         VARCHAR(255),
     model_type       VARCHAR(255),
     event_type       VARCHAR(255) NOT NULL,
-    payload          JSON,
+    payload          LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
     event_date       DATETIME(6)  NOT NULL,
     state            VARCHAR(24)  NOT NULL,
     attempts         INTEGER      NOT NULL,
@@ -85,7 +87,9 @@ CREATE TABLE eventlog.event_notifications (
     created_date     DATETIME(6)  NOT NULL,
     updated_date     DATETIME(6)  NOT NULL,
     PRIMARY KEY (id),
-    CONSTRAINT uq_event_notifications_event_handler UNIQUE (event_id, handler_name)
+    CONSTRAINT uq_event_notifications_event_handler UNIQUE (event_id, handler_name),
+    CONSTRAINT ck_event_notifications_action_params_json CHECK (JSON_VALID(action_params)),
+    CONSTRAINT ck_event_notifications_payload_json CHECK (JSON_VALID(payload))
 );
 
 CREATE INDEX ix_event_notifications_due ON eventlog.event_notifications (state, next_retry_at);

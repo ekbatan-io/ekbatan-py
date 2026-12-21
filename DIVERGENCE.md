@@ -1872,3 +1872,15 @@ example holds in `application.yml`, and every example with a handler runs it on 
 handling jobs, switched on there - none delivers events by hand. Job worker threads and the
 run-migrations switch stay environment variables - Java has no key for either.
 
+
+## The MySQL event tables' JSON checks are named, at table level (`EKB-0633`)
+
+> **chosen** - the columns are Java's, `LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin` with a `JSON_VALID` check; only where the check sits and its name differ. [DECISIONS-TO-REVIEW.md](docs/DECISIONS-TO-REVIEW.md#the-event-tables-are-text-on-mysql-ekb-0633-)
+
+Java's migrations put an unnamed check on each column, and MySQL names it `events_chk_1`. Here
+`outbox_table()` and `notifications_table()` declare `ck_events_action_params_json`,
+`ck_events_payload_json` and the two `ck_event_notifications_...` ones at table level, and the
+upgrade on the `events` page adds them by those names. SQLAlchemy puts a column's own check on
+every database, PostgreSQL and SQLite too, and a metadata whose naming convention uses
+`%(constraint_name)s` refuses an unnamed check. What a value does is the same: text that is not
+JSON is refused with MySQL's error 3819, which names the check.
