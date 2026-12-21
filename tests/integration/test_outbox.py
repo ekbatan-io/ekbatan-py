@@ -326,15 +326,13 @@ def test_the_timestamps_bracket_the_unit_of_work(executor, wallet_repository, ou
     assert row["started_date"] <= clock.instant(), "and so comparable with the clock"
 
 
-def test_decimals_are_json_numbers_and_keep_their_scale_except_on_mysql(
-    executor, wallet_repository, outbox, registry
-):
+def test_decimals_are_json_numbers_and_keep_their_scale(executor, wallet_repository, outbox):
     """Java writes a BigDecimal as a JSON number, so this port does too, and reads every number
     back as a Decimal - nothing is lost on the way in.
 
-    MySQL is the exception, and it is the database's, not the port's: its JSON type keeps a
-    number with a fraction as a double, so ``50.00`` is stored as ``50.0`` (and digits past the
-    17th would go). Java sends the same text, so a Java service sees the same thing.
+    On MySQL too: there the event tables hold their JSON as text with a ``JSON_VALID`` check,
+    because MySQL's JSON type keeps a number with a fraction as a double - ``50.00`` would come
+    back ``50.0``, and digits past the 17th would go (``test_eventlog_json_text``).
     """
     wallet = a_wallet(executor, "100.00")
     run(
@@ -347,5 +345,4 @@ def test_decimals_are_json_numbers_and_keep_their_scale_except_on_mysql(
     row = next(r for r in outbox() if r["event_type"] == "WalletMoneyDepositedEvent")
     amount, param = row["payload"]["amount"], row["action_params"]["amount"]
     assert type(amount) is Decimal and type(param) is Decimal
-    expected = "50.0" if registry.default.primary.dialect == "mysql" else "50.00"
-    assert (str(amount), str(param)) == (expected, expected)
+    assert (str(amount), str(param)) == ("50.00", "50.00")

@@ -49,6 +49,7 @@ from sqlalchemy import (
     DDL,
     JSON,
     Boolean,
+    CheckConstraint,
     Column,
     DateTime,
     Integer,
@@ -60,6 +61,7 @@ from sqlalchemy import (
     event,
 )
 from sqlalchemy.engine import Dialect
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.types import TypeDecorator, TypeEngine, UserDefinedType
 
 __all__ = [
@@ -188,11 +190,12 @@ def uuid_column() -> Uuid[uuid.UUID]:
 
 
 def json_column() -> JSON:
-    """The type a payload column has: ``jsonb`` on Postgres, ``json`` on MySQL and MariaDB.
+    """The type a JSON column of yours has: ``jsonb`` on Postgres, ``json`` elsewhere.
 
-    Not text holding JSON. The column type is part of what a consumer binds to, and jsonb is
-    queryable where a text column is a string somebody has to parse first. The engine is given
-    this library's serialiser, so what lands in it is the text Java's Ekbatan writes.
+    The engine is given this library's serialiser, so what lands in it is the text Java's
+    Ekbatan writes. MySQL's ``json`` keeps every number with a fraction as a double, though:
+    ``120.50`` reads back as ``120.5``. The two event tables are text there for that reason - see
+    :func:`outbox_table` - and a column of yours that must keep its digits can be text too.
 
     ``None`` is SQL ``NULL``, as Java leaves it - not the JSON value ``null``, which reads back as
     ``None`` just the same and which a consumer's ``WHERE payload IS NULL`` does not find.
@@ -200,6 +203,53 @@ def json_column() -> JSON:
     from sqlalchemy.dialects.postgresql import JSONB
 
     return JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql")
+
+
+class _EventJson(JSON):
+    """The event tables' ``action_params`` and ``payload``: :func:`json_column`, but text on
+    MySQL and MariaDB.
+
+    MySQL's ``JSON`` type keeps every number with a fraction as a double, so ``120.50`` reads
+    back as ``120.5``, digits past about 17 are lost, and keys come back reordered. Debezium sends
+    the stored double, and one of 10,000,000 or more, or below 0.001, in its full expansion:
+    ``12345678.91`` reaches Kafka as ``12345678.9100000001490116119384765625``. A text column
+    keeps the JSON exactly as written; ``utf8mb4`` keeps any text, as the ``JSON`` type did; and
+    :func:`_holds_json` still refuses text that is not JSON. That is MariaDB's own ``JSON``.
+
+    Only the DDL differs: values are written and read as through :func:`json_column`.
+    """
+
+
+@compiles(_EventJson, "mysql")
+@compiles(_EventJson, "mariadb")
+def _event_json_as_text(type_: _EventJson, compiler: object, **kw: object) -> str:
+    return "LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"
+
+
+def _event_json_column() -> JSON:
+    from sqlalchemy.dialects.postgresql import JSONB
+
+    return _EventJson(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql")
+
+
+def _on_mysql_or_mariadb(compiler: Any) -> bool:
+    return compiler.dialect.name in ("mysql", "mariadb")
+
+
+def _holds_json(table: str, column: str) -> CheckConstraint:
+    """MySQL and MariaDB refuse text in ``column`` that is not JSON, as their ``JSON`` type did.
+
+    Named, so the error names it - and because a metadata whose naming convention uses
+    ``%(constraint_name)s`` refuses an unnamed one. With the table in it: MySQL wants a check's
+    name unique in the whole database, and both event tables are in ``eventlog``.
+    """
+    # A create rule, not `ddl_if()`: `Table.to_metadata()` drops `ddl_if()` and keeps this, and
+    # `emit_ddl` copies the tables for SQLite, which would then be given MySQL's check.
+    return CheckConstraint(
+        f"JSON_VALID({column})",
+        name=f"ck_{table}_{column}_json",
+        _create_rule=_on_mysql_or_mariadb,
+    )
 
 
 class Converter[DbT, UserT](Protocol):
@@ -356,6 +406,11 @@ def outbox_table(metadata: MetaData) -> Table:
     The name and the schema are fixed, as Java's are: the framework reads and writes exactly this
     table, so it takes no other. ``eventlog`` is a schema on PostgreSQL, a database of its own on
     MySQL and MariaDB, and the file itself on SQLite - see :func:`eventlog_translation`.
+
+    On MySQL and MariaDB ``action_params`` and ``payload`` are text that must be JSON
+    (``LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`` with a ``JSON_VALID`` check), not
+    MySQL's ``JSON`` type, which keeps every number with a fraction as a double: ``120.50`` would
+    read back, and reach Debezium, as ``120.5``. MariaDB's own ``JSON`` is that same text column.
     """
     return _creates_eventlog(
         Table(
@@ -368,17 +423,19 @@ def outbox_table(metadata: MetaData) -> Table:
             # Not null: every row carries the full input of the unit of work that produced it, so
             # one row is a complete audit record without a join - and so a consumer can read a
             # value the domain event deliberately does not carry.
-            Column("action_params", json_column(), nullable=False),
+            Column("action_params", _event_json_column(), nullable=False),
             Column("started_date", timestamp_column(), nullable=False),
             Column("completion_date", timestamp_column(), nullable=False),
             Column("model_id", String(255)),
             Column("model_type", String(255)),
             Column("event_type", String(255)),
-            Column("payload", json_column()),
+            Column("payload", _event_json_column()),
             Column("event_date", timestamp_column(), nullable=False),
             # The outbox's only mutable column, and it belongs to the consumer. A producer that
             # flips it loses the event for every consumer that had not yet read it.
             Column("delivered", Boolean, nullable=False),
+            _holds_json("events", "action_params"),
+            _holds_json("events", "payload"),
             schema=EVENTLOG_SCHEMA,
         )
     )
@@ -406,13 +463,13 @@ def notifications_table(metadata: MetaData) -> Table:
             Column("namespace", String(255), nullable=False),
             Column("action_id", uuid_column(), nullable=False),
             Column("action_name", String(255), nullable=False),
-            Column("action_params", json_column(), nullable=False),
+            Column("action_params", _event_json_column(), nullable=False),
             Column("started_date", timestamp_column(), nullable=False),
             Column("completion_date", timestamp_column(), nullable=False),
             Column("model_id", String(255)),
             Column("model_type", String(255)),
             Column("event_type", String(255), nullable=False),
-            Column("payload", json_column()),
+            Column("payload", _event_json_column()),
             Column("event_date", timestamp_column(), nullable=False),
             Column("state", String(24), nullable=False),
             Column("attempts", Integer, nullable=False, default=0),
@@ -422,6 +479,8 @@ def notifications_table(metadata: MetaData) -> Table:
             UniqueConstraint(
                 "event_id", "handler_name", name="uq_event_notifications_event_handler"
             ),
+            _holds_json("event_notifications", "action_params"),
+            _holds_json("event_notifications", "payload"),
             schema=EVENTLOG_SCHEMA,
         )
     )

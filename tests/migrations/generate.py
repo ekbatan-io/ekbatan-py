@@ -88,15 +88,26 @@ def _indexes(kind: str) -> str:
 
 
 def _split() -> tuple[Any, Any]:
-    """The suite's metadata as two: the event tables, and everything else."""
+    """The suite's metadata as two: the event tables, and everything else.
+
+    The event tables are built again from their helpers rather than copied: `to_metadata()`
+    copies a table's constraints from a set, so a table with more than one (the event tables'
+    JSON checks) could come out in another order from one process to the next.
+    """
     from sqlalchemy import MetaData
 
-    from ekbatan.schema import EVENTLOG_SCHEMA
+    from ekbatan.schema import EVENTLOG_SCHEMA, notifications_table, outbox_table
     from fixtures.schema import metadata
 
     eventlog, rest = MetaData(), MetaData()
     for table in metadata.sorted_tables:
-        table.to_metadata(eventlog if table.schema == EVENTLOG_SCHEMA else rest)
+        if table.schema != EVENTLOG_SCHEMA:
+            table.to_metadata(rest)
+    outbox_table(eventlog)
+    notifications_table(eventlog)
+    assert set(eventlog.tables) == {
+        t.fullname for t in metadata.sorted_tables if t.schema == EVENTLOG_SCHEMA
+    }
     return eventlog, rest
 
 
