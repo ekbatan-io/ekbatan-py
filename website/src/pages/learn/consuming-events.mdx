@@ -319,11 +319,15 @@ the event it produced, in one frozen dataclass.
 Without a transform, rows reach Kafka as JSON, and a consumer is an ordinary Kafka consumer:
 
 ```python
+import json
+from decimal import Decimal
+
 consumer = KafkaConsumer(
     "ekbatan.com.example.finance",
     bootstrap_servers="kafka:9092",
     group_id="warehouse",
-    value_deserializer=json.loads,
+    # parse_float=Decimal keeps 120.50 as 120.50; a plain json.loads would make it a float
+    value_deserializer=lambda value: json.loads(value, parse_float=Decimal),
 )
 
 for message in consumer:

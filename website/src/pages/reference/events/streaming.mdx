@@ -40,7 +40,9 @@ Connect**, the binary variant also needs [the transforms](#smts-variant-b-only).
 ## Variant A — JSON on Kafka
 
 The default, and the one to start with. Point Debezium at the outbox and let its JSON converter
-send each row as it is. Consumers read the fields straight from the message with `json.loads`.
+send each row as it is. Consumers read the fields straight from the message with
+`json.loads(value, parse_float=Decimal)`, which keeps every number as written - see
+[Numbers arrive exactly](#numbers-arrive-exactly).
 There are no schemas to mount and no JAR to add to Kafka Connect, and `kafka-console-consumer`
 shows you a readable message.
 
@@ -192,9 +194,17 @@ those itself (`event.is_sentinel` is true for one). The Variant B transforms alr
 For JSON messages (Variant A), build an `ActionEvent` from each message with `from_row`:
 
 ```python
+import json
+from decimal import Decimal
+
 from ekbatan.streaming import ActionEvent
 
-for message in consumer:
+
+def parse(value: bytes) -> dict:
+    return json.loads(value, parse_float=Decimal)  # 120.50 stays 120.50, not a float
+
+
+for message in consumer:  # a consumer built with value_deserializer=parse
     event = ActionEvent.from_row(message.value)
     if event.event_type == "WalletMoneyDepositedEvent":
         credit(event.model_id, event.payload["amount"])
@@ -240,6 +250,27 @@ it handles.
 |---|---|---|
 | Avro | `ActionEvent.from_avro(value)` | `read_avro_payload(event.payload, schema)`, with the event type's `.avsc` |
 | Protobuf | `ActionEvent.from_protobuf(value)` | `MyEvent.FromString(event.payload)`, with the event type's message class |
+
+### Numbers arrive exactly
+
+Every number an event carries reaches a consumer as Ekbatan wrote it: `120.50` stays `120.50`,
+and a decimal keeps every digit. JSON carries only text, numbers, true/false and null, and text
+passes every step unchanged, so numbers are the one thing a step can change. What each reader
+does:
+
+- **JSON**: `from_message` reads a JSON column sent as text with every number that has a
+  fraction as a `Decimal`. A message you parse yourself needs `json.loads(value,
+  parse_float=Decimal)`: a plain `json.loads` makes that number a `float` before Ekbatan sees it,
+  which drops a trailing zero and keeps about 17 digits.
+- **Avro**: a `decimal` field comes back as a `Decimal` with the schema's scale, with every digit
+  the message holds. The transform from Ekbatan for Java 1.3.2 reads a payload's numbers as
+  doubles before it encodes them, so a decimal past about 17 digits is already rounded in the
+  message.
+- **Protobuf** has no decimal type. A `string` field keeps a decimal's own text, every digit; a
+  `double` field holds about 17.
+- **From PostgreSQL**, a row carries its `jsonb` text: every digit, but in `jsonb`'s own key order
+  and spacing, and with an exponent written out, so `1E-7` arrives as `0.0000001` - the same
+  `Decimal`.
 
 **Avro:**
 

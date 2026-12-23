@@ -99,7 +99,9 @@ annotations, so the round trip needs nothing extra.
 - **Decimals are JSON numbers** (`10.50`, `1E+3`), and are read back as `Decimal` with their
   scale. On MySQL too: the event tables keep their JSON as text there, because MySQL's `JSON`
   type stores a number with a fraction as a double and gives `50.00` back as `50.0` - see
-  [`events`](/reference/tables/events/#why-the-json-columns-are-text-on-mysql).
+  [`events`](/reference/tables/events/#why-the-json-columns-are-text-on-mysql). Every later step
+  keeps it too: the copy for each handler, the event a handler is given, and the streaming
+  readers. A `float` holds about 17 digits, so declare a field `Decimal` when every digit matters.
 - **Dates and times are ISO-8601 text**, each as its field is declared (the types in
   `ekbatan.time`): an `Instant` as `"2025-01-01T00:00:00.120Z"`, a `LocalDateTime` with no
   offset, an `OffsetDateTime` with its own offset.

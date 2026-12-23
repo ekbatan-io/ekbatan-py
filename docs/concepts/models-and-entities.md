@@ -208,7 +208,12 @@ two can handle each other's events - see
 **Every JSON number is read as a `Decimal`**, so nothing is lost on the way in. On MySQL too: the
 event tables keep their JSON as text there, because MySQL's `JSON` type stores a number with a
 fraction as a double and gives `50.00` back as `50.0` - see
-[`events`](../database/tables/events.md#why-the-json-columns-are-text-on-mysql).
+[`events`](../database/tables/events.md#why-the-json-columns-are-text-on-mysql). Every later step
+keeps it too: the copy for each handler, the event a handler is given, and the streaming readers.
+
+Two limits: a `float` holds about 17 digits, so declare a field `Decimal` when every digit
+matters; and an application's own `json_column()` on MySQL is MySQL's `JSON` type, which keeps a
+number with a fraction, and a whole number past 64 bits, as a double.
 
 Enums travel by name - an ordinal changes meaning the moment somebody inserts a member in the
 middle, and nothing about that change looks dangerous at the time.

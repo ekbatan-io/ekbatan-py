@@ -127,6 +127,19 @@ ALTER TABLE eventlog.event_notifications
   accept both.
 - MariaDB needs nothing: its `JSON` already is this text column.
 
+## What each database keeps
+
+Every number reaches a handler and a streaming reader as Ekbatan wrote it, on every database:
+`120.50` stays `120.50`, and a decimal keeps every digit - see
+[Numbers arrive exactly](/reference/events/streaming/#numbers-arrive-exactly). The text each database keeps differs:
+
+- **MySQL, MariaDB and SQLite** keep the text Ekbatan wrote, byte for byte.
+- **PostgreSQL's `jsonb`** keeps every digit, but puts the keys in its own order, adds spaces,
+  and writes an exponent out: `1E-7` is stored as `0.0000001`, which reads back as the same
+  `Decimal`.
+- **PostgreSQL's `jsonb` refuses the character `\u0000`** inside text. An action whose event or
+  params hold one fails, and nothing is saved. The other databases keep it.
+
 ## Columns
 
 | column | null | meaning |

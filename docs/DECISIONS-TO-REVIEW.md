@@ -1930,3 +1930,29 @@ examples in EKB-0633; docs, website, the maintainer skill and this record in EKB
 8. **Old tables keep working.** Before those two tests changed, the event, outbox and handler
    tests ran on MySQL against the old `JSON` tables and passed (157 passed, 1 skipped): the
    library reads and writes both forms the same way.
+
+## Exact numbers on every step (EKB-0635-)
+
+Java's working tree stopped reading event numbers as doubles (its JSON converters, its Avro
+transform, its `ActionEvent` JSON reader). The same check here, by running the awkward event -
+a trailing zero, 18 and 50 decimals, 60 digits, `1E-7`, `-0.01`, 2^70, the largest long, `0.1`,
+and text with Persian, an emoji, quotes, a backslash, a newline and `\u0001` - through every step
+on every database:
+
+1. **The library needed no change.** Every step already kept every value: the writer, the stored
+   row on all four databases, the notification copy, the handler's typed event and its
+   `action_params`, `from_message`, and the Avro and Protobuf readers on messages Java's fixed
+   transforms wrote. Reading with a float instead (`_json.loads` without `parse_float=Decimal`)
+   fails 40 of the 48 integration runs and every unit test that reads a number.
+2. **The consumer docs were the gap, and they are fixed in the docs, not with a new reader.** The
+   JSON consumer examples used `value_deserializer=json.loads`, which makes every number with a
+   fraction a float before `from_row` sees it. They now use `json.loads(value,
+   parse_float=Decimal)`. Java made its `ActionEvent`'s own JSON reading exact; Python's
+   `from_row` takes a mapping the consumer parsed, and a `from_json` of our own would only wrap
+   the one argument the standard library already has.
+3. **The Avro and Protobuf fixtures come from Java's working tree**, which reads a payload's
+   numbers exactly. Ekbatan for Java 1.3.2's Avro transform reads them as doubles first; the
+   streaming page says so.
+4. **Not recorded in `DIVERGENCE.md`: `-0.0` in a `float` field.** Python keeps it (`{"x":-0.0}`
+   reads back `-0.0`); Java's working tree now reads it as `0.0`, because `BigDecimal` has no
+   negative zero. Java's change is unreleased, so there is no Java release to differ from yet.
