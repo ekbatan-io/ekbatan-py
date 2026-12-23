@@ -1,0 +1,26 @@
+{
+  "type": "record",
+  "name": "AwkwardEvent",
+  "namespace": "wallet.avro",
+  "fields": [
+    {"name": "modelId", "type": "string"},
+    {"name": "modelName", "type": "string"},
+    {"name": "trailingZero", "type":
+      {"type": "bytes", "logicalType": "decimal", "precision": 5, "scale": 2}},
+    {"name": "eighteenDecimals", "type":
+      {"type": "bytes", "logicalType": "decimal", "precision": 18, "scale": 18}},
+    {"name": "fiftyDecimals", "type":
+      {"type": "bytes", "logicalType": "decimal", "precision": 51, "scale": 50}},
+    {"name": "sixtyDigits", "type":
+      {"type": "bytes", "logicalType": "decimal", "precision": 60, "scale": 30}},
+    {"name": "tiny", "type":
+      {"type": "bytes", "logicalType": "decimal", "precision": 7, "scale": 7}},
+    {"name": "negative", "type":
+      {"type": "bytes", "logicalType": "decimal", "precision": 3, "scale": 2}},
+    {"name": "hugeWhole", "type":
+      {"type": "bytes", "logicalType": "decimal", "precision": 22, "scale": 0}},
+    {"name": "largestLong", "type": "long"},
+    {"name": "aDouble", "type": "double"},
+    {"name": "text", "type": "string"}
+  ]
+}

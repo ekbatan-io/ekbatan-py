@@ -1,0 +1,19 @@
+
+º
+wallet_awkward_event.protowallet.proto"…
+AwkwardEvent
+model_id (	RmodelId
+
+model_name (	R	modelName#
+trailing_zero (	RtrailingZero+
+eighteen_decimals (	ReighteenDecimals%
+fifty_decimals (	RfiftyDecimals!
+sixty_digits (	RsixtyDigits
+tiny (	Rtiny
+negative (	Rnegative
+
+huge_whole	 (	R	hugeWhole!
+largest_long
+ (RlargestLong
+a_double (RaDouble
+text (	Rtextbproto3
