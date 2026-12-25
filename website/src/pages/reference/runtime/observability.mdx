@@ -164,10 +164,12 @@ failing.
 | `expired_preflight` | the row was already past the retention window when claimed - the handler never ran |
 | `expired_postfailure` | it raised, and the next retry would land past the deadline |
 
-`handler.duration` uses a narrower `outcome`: just `succeeded` or `failed`. When a handler
-returns, the only known fact is whether it raised. Whether a failure becomes a retry or an expiry
-is decided afterwards, against the clock at that moment. `expired_preflight` never appears in the
-histogram, because no handler ran.
+`handler.duration` uses a narrower `outcome`: `succeeded`, `failed`, or `timed_out`. When a
+handler returns, the only known fact is whether it raised. Whether a failure becomes a retry or an
+expiry is decided afterwards, against the clock at that moment. `timed_out` is a call that ran past
+its time limit; its value is the time the job waited, and the row then counts in `handled` as a
+`failed_retry` or `expired_postfailure`, like a handler that raised. `expired_preflight` never
+appears in the histogram, because no handler ran.
 
 ### What to alert on
 

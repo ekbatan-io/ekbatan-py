@@ -389,11 +389,19 @@ There are two APIs: the sync one and `ekbatan.aio`. The rules for keeping them o
   helpers in `locks/sql.py` and `locks/redis.py`). The caller takes the lock around
   `await executor.execute(...)`; the holder is the task.
 - **Event handlers run after the action**, on dispatch's threads, never inside it. A handler
-  extends `EventHandler` - Java's four methods, `name()`, `aliases()` (empty by default),
-  `event_type()` and `handle()` - or `AsyncEventHandler`, whose `handle()` is `async def`: dispatch
-  runs that one on its `HandlerLoop` (one loop on its own thread) and records the outcome exactly
-  as for a sync handler. What an async handler awaits belongs to that loop. The registry refuses
-  a handler that extends neither, or whose `handle()` is the other kind.
+  extends `EventHandler` - Java's five methods, `name()`, `aliases()` (empty by default),
+  `event_type()`, `handle()` and `timeout()` (`None` by default: the job's limit) - or
+  `AsyncEventHandler`, whose `handle()` is `async def`: dispatch runs that one on its
+  `HandlerLoop` (one loop on its own thread) and records the outcome exactly as for a sync
+  handler. What an async handler awaits belongs to that loop. The registry refuses a handler that
+  extends neither, or whose `handle()` is the other kind.
+- **Each handler call has a time limit**, one minute unless set (`handling_handler_timeout`, the
+  job builder's `handler_timeout`, a handler's `timeout()`; `handling_handler_timeout_enabled`
+  switches it off). Under a limit every call runs on a daemon worker of `WithLimits`
+  (`events/_across.py`), a batch of one included; past it the batch records a failure and moves
+  on. An async handler is cancelled, a sync one keeps its thread and is ignored, and its place in
+  the pool goes to a new thread. A test that holds a handler must bound the wait and open the
+  gate in `finally`.
 - **Drivers.** A url naming a sync driver, or none, connects through the database's async
   default (`async_url`, `ASYNC_DEFAULT_DRIVERS`: asyncpg, aiomysql, aiosqlite); an async driver
   in the url is kept. For asyncpg, libpq's `options` / `application_name` / `connect_timeout` /

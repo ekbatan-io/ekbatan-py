@@ -98,7 +98,8 @@ A handler is a class that extends `EventHandler`, or `AsyncEventHandler` if its 
 - `handle(envelope)` does the work. `envelope.event` is the typed event; the envelope also carries
   the event id and the action that produced it.
 
-`aliases()` is optional: it is empty unless you override it.
+`aliases()` is optional: it is empty unless you override it. So is `timeout()`: `None`
+unless you override it, which means the job's [time limit](#handler-time-limit) applies.
 
 There is no decorator and no scanning. You register handlers yourself, in your wiring, where you
 can read them. A class that extends neither base, or whose `handle()` is the wrong kind for its
@@ -309,6 +310,8 @@ LocalEventHandlerConfig(
     handling_batch_size=100,                     # default 100
     handling_max_backoff_cap=timedelta(minutes=5),   # default 5m
     handling_retention_window=timedelta(days=7),     # default 7 days
+    handling_handler_timeout=timedelta(minutes=1),   # default 1m
+    handling_handler_timeout_enabled=True,           # default on
     handling=HandlingConfig(enabled=True),
 )
 ```
@@ -352,12 +355,13 @@ Each round:
    fan-out's read, it takes a connection of its own and never joins an open transaction.
 2. **Pre-flight expiry:** if `now > event_date + retention`, go straight to `EXPIRED` without
    calling the handler. A stale event should not cause anything.
-3. Call the handler:
+3. Call the handler, and wait no longer than its [time limit](#handler-time-limit):
    - it returns → `SUCCEEDED`, `attempts++`
-   - it raises, and the next retry falls inside the window → `FAILED`, `attempts++`,
-     `next_retry_at = now + backoff(attempts)`
-   - it raises, and the next retry would fall past `event_date + retention` → `EXPIRED`,
-     `attempts++`, at once. `now` is read once, after the whole batch has run.
+   - it raises or runs past its limit, and the next retry falls inside the window → `FAILED`,
+     `attempts++`, `next_retry_at = now + backoff(attempts)`
+   - it raises or runs past its limit, and the next retry would fall past
+     `event_date + retention` → `EXPIRED`, `attempts++`, at once. `now` is read once, after the
+     whole batch has run.
 4. Write the outcomes, one statement per bucket of rows with the same outcome (see below), each
    committing itself: pre-flight expiries, successes, post-failure expiries, then the retries.
    There is no transaction around them, so if one write fails the ones before it stay written,
@@ -370,15 +374,18 @@ minutes. So 30s, 1m, 2m, 4m, then 5m each time, until the 7-day retention window
 ### Handlers run in parallel, and outcomes are batched
 
 **The handlers in a batch run in parallel**: one thread per notification, per shard, up to
-`handling_batch_size`. There is no separate setting for it. A batch of one runs on the dispatch
-thread itself, with no extra thread. Measured with a handler that waits 20 ms:
+`handling_batch_size`. There is no separate setting for it. Every call runs on a worker thread,
+a batch of one included, so the batch can stop waiting for a call that runs past its
+[time limit](#handler-time-limit); for a batch of one the worker costs about 11 µs. With the limit
+switched off, a batch of one runs on the dispatch thread itself. Measured with a handler that
+waits 20 ms:
 
 | batch | in series | pooled | speed-up |
 | --- | --- | --- | --- |
-| 1 | 24 ms | 25 ms | 0.9x |
-| 10 | 234 ms | 28 ms | 8.3x |
-| 50 | 1142 ms | 27 ms | 41.9x |
-| 100 | 2376 ms | 28 ms | 83.9x |
+| 1 | 30 ms | 30 ms | 1.0x |
+| 10 | 272 ms | 30 ms | 9.1x |
+| 50 | 1342 ms | 32 ms | 42.1x |
+| 100 | 2731 ms | 31 ms | 87.9x |
 
 **So your handler runs at the same time as other handlers, and as other calls to itself.** If it
 keeps state between calls, or touches something that is not safe to share between threads, that
@@ -395,6 +402,69 @@ is the thing to look at.
 The buckets are successes, pre-flight expiries, post-failure expiries, and one per distinct
 attempt count among the retries.
 
+## Handler time limit
+
+A handler that never returns would hold its batch for good: no outcome in that batch would be
+written, and no later batch would start, on any shard. So each handler call has a time limit.
+
+**The default is 1 minute**, counted from when the handler starts. Set it for the job with
+`handling_handler_timeout` (in a config file, `handling-handler-timeout: PT30S`), or with
+`handler_timeout(...)` on the job's builder, which wins over the config. It must be more than
+zero.
+
+**A handler can have its own limit**, longer or shorter than the job's:
+
+```python
+class MonthlyReportHandler(EventHandler[MonthClosedEvent]):
+    ...
+
+    def timeout(self) -> timedelta | None:
+        return timedelta(minutes=10)  # None, the default, means the job's limit
+```
+
+It is read once, when the handler is registered, and must be more than zero or `None`.
+
+**Which limit applies:** with the switch off, none. Otherwise the handler's own `timeout()`,
+else the job's `handling_handler_timeout`, else 1 minute.
+
+**The switch.** `handling_handler_timeout_enabled: false` (or `handler_timeout_enabled(False)`
+on the builder) turns every limit off, the handlers' own included. The batch then waits for
+each handler as long as it takes.
+
+**When a call runs past its limit:**
+
+- The job stops waiting for it. The rest of the batch carries on, and its outcomes are written.
+- The row is recorded exactly like a handler that raised: `FAILED`, `attempts++`, retried after
+  the usual backoff, or `EXPIRED` if that retry would fall past the retention window.
+- One warning is logged, `Handler 'send-receipt' timed out after PT1M while processing event
+  <event id> (attempts=0)`. `attempts` is the count before this try, as in the line for a handler
+  that raised.
+- [`ekbatan.events.handler.duration`](../runtime/observability.md) records the time waited, with
+  `outcome="timed_out"`.
+- If the handler finishes later, nothing happens: no log line, no metric, no write.
+
+**An async handler is stopped; a sync one is not.** An async handler is cancelled:
+`asyncio.CancelledError` is raised at the `await` it is waiting on, so its `finally` blocks and
+`async with` exits still run. A sync handler cannot be stopped, because Python has no way to stop
+a thread from outside. It keeps running on its thread, and what it does or returns is ignored.
+Its place in the pool goes to a new thread at once, so stuck threads never fill the pool. It is a
+daemon thread: neither the job's shutdown nor the end of the process waits for it.
+
+**So a timed-out handler may still do its work.** A sync handler may finish the first try after
+the job gave up on it, while the retry runs it again. An async handler may have done part of the
+work before it was cancelled. This is one more reason
+[handlers must be idempotent](#handlers-must-be-idempotent).
+
+**Give every outside call its own timeout**, shorter than the handler's limit: the HTTP client's
+timeout, the database's statement timeout, the broker's send timeout. Then a slow service makes
+the handler raise by itself, cleanly, and nothing is left running behind the job's back. The
+handler time limit is the safety net, not the plan.
+
+**Upgrading from a version without the limit.** There was no limit before: a stuck handler
+silently stopped all local event handling. Now a handler that normally takes more than a minute
+is cut off and retried. Give it a longer `timeout()`, raise `handling_handler_timeout`, or switch
+the limit off.
+
 ## Handlers must be idempotent
 
 Delivery is **at least once**: never less, occasionally more. *Idempotent* means that running
@@ -403,6 +473,8 @@ twice does no more than running once. A handler runs twice when:
 - it succeeds, and the process dies before the row is marked `SUCCEEDED`;
 - it partly succeeds (the email goes out, the follow-up write fails), and the row is marked
   `FAILED`;
+- it runs past its [time limit](#handler-time-limit): the row is retried, while a sync handler
+  may still finish the first try;
 - the dispatch job's execution stops heartbeating for
   `heartbeat_interval x missed_heartbeats_limit` (60 seconds on the defaults), so it is declared
   dead and the row is claimed again. Running *long* does not cause this: the heartbeat is
@@ -498,6 +570,10 @@ user received twice, and the outbox cannot undo it. If the service takes an idem
 the **event id** (`envelope.event_id`): it is the same on every retry of this notification, and
 different for every other one. If it takes none, keep a table of event ids you have acted on, and
 check it in the same transaction as the work.
+
+**Give the call a timeout of its own**, shorter than the handler's
+[time limit](#handler-time-limit). A slow service then makes the handler raise by itself, rather
+than be given up on while it is still running.
 
 ### Listen-to-yourself
 

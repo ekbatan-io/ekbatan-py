@@ -1956,3 +1956,33 @@ on every database:
 4. **Not recorded in `DIVERGENCE.md`: `-0.0` in a `float` field.** Python keeps it (`{"x":-0.0}`
    reads back `-0.0`); Java's working tree now reads it as `0.0`, because `BigDecimal` has no
    negative zero. Java's change is unreleased, so there is no Java release to differ from yet.
+
+## Handler time limit (EKB-0637-)
+
+Built to the cross-port ledger in ekbatan-rs (`docs/HANDLER-TIMEOUT-LEDGER.md`): `PT1M` unless
+set, `handling_handler_timeout` / `handling_handler_timeout_enabled` in the config, the job
+builder's `handler_timeout` / `handler_timeout_enabled`, and a handler's own `timeout()`. The
+calls the ledger left to each port:
+
+1. **The threads: one reused pool whose stuck threads are replaced**, `WithLimits` in
+   `events/_across.py`. Every call runs on a daemon worker, a batch of one included, so the batch
+   can stop waiting. A worker the batch gave up on loses its place to a new thread at once and
+   leaves if its handler ever returns. The alternative, a fresh thread per call, costs a thread
+   start per notification for every batch forever, to cover a case that should be rare. With the
+   switch off, the old path runs unchanged: a batch of one inline, the rest on the
+   `ThreadPoolExecutor`. Measured: the worker costs about 11 µs for a batch of one.
+2. **A sync handler is not stopped, and cannot be** - recorded in `DIVERGENCE.md` as forced.
+   `PyThreadState_SetAsyncExc` was not used: it cannot break a blocking call, and raising into
+   arbitrary code mid-statement is how a lock is left held.
+3. **`timeout()` is read once, when the handler is registered**, as `aliases()` is; a handler
+   whose limit changes later is not asked again.
+4. **The config holder refuses a limit of zero itself**, naming `handling_handler_timeout`, as it
+   refuses its other bad values; the job's own message names `handler_timeout`, the ledger's.
+5. **Set on the job's builder, a limit wins over the config's**: the line of code is the more
+   specific of the two. `None` on the builder means "not set". No other builder setting overlaps
+   the config, so there was no precedent to follow.
+6. **`HandlerLoop.run` took a `timeout` keyword**, raising `TimeLimitReached`, a `TimeoutError`,
+   after it cancels the work. A `TimeoutError` the handler raised itself in time stays a failure,
+   with its own line.
+7. **A call that cannot even start within its limit is given up on too.** It cannot happen with
+   the pool sized to the batch; the check is there so the batch never waits without end.

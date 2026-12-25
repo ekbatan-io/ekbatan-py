@@ -836,11 +836,32 @@ dependency, and a `Schedule` is one method.
 > **chosen** - by the user (2026-10-25): handlers take Java's shape, a base class with `name()`, `aliases()`, `event_type()` and `handle()`. [DECISIONS-TO-REVIEW.md](docs/DECISIONS-TO-REVIEW.md), "Event handlers extend a base class with Java's methods (EKB-0548-)".
 
 Java's `EventHandler` is an interface a handler implements. Here it is an abstract base class a
-handler extends, with the same four methods in the same order, `aliases()` empty unless
-overridden. The one difference is a second base, `AsyncEventHandler`, whose `handle()` is
-`async def` - for a handler that awaits `ekbatan.aio` - which Java, having no async side, does
-not need. The registry refuses a handler that extends neither, as Java's compiler refuses a class
+handler extends, with the same methods in the same order, `aliases()` empty and `timeout()`
+`None` unless overridden. The one difference is a second base, `AsyncEventHandler`, whose
+`handle()` is `async def` - for a handler that awaits `ekbatan.aio` - which Java, having no async
+side, does not need. The registry refuses a handler that extends neither, as Java's compiler refuses a class
 that does not implement the interface, and one whose `handle()` is of the other kind.
+
+## A sync handler past its time limit keeps its thread
+
+> **forced** - CPython cannot stop a thread from outside: there is no `Thread.interrupt()`, and nothing can break a thread out of a blocking call it is in.
+
+Each handler call has a time limit in both ports, one minute unless set, and past it the job
+stops waiting and records the call as a failure, with one warning line. What then happens to the
+handler differs. Java interrupts its virtual thread (`Future.cancel(true)`), so a handler blocked
+in an interruptible call stops there. Here an async handler is cancelled, which is the same kind
+of request: `CancelledError` at the `await` it is waiting on. A sync handler is not stopped at
+all. It runs on, on its thread, and what it does or returns afterwards is ignored.
+
+Two things follow, so that a thread that never comes back cannot hurt the job:
+
+- **Every call runs on a worker thread under a limit, a batch of one included.** A batch of one
+  used to run on the dispatch thread itself, which could then not stop waiting for it. With the
+  limit switched off it still does. The worker costs about 11 µs for a batch of one.
+- **A thread given up on is replaced, and is a daemon.** Its place in the pool goes to a new
+  thread at once, so stuck threads never fill the pool, and neither the job's shutdown nor the
+  end of the process waits for it. Java's virtual threads need neither: one stuck thread is cheap
+  there, and the executor is made for each batch.
 
 ## A data source wraps SQLAlchemy's engine
 
@@ -1165,8 +1186,10 @@ a handler modelled as 20 ms of waiting:
 | 50 | 1142 ms | 27 ms | 41.9x | 50 |
 | 100 | 2376 ms | 28 ms | 83.9x | 100 |
 
-A single notification is delivered inline, on no thread at all. That threads earn their keep
-here at all is because a handler is application code waiting on something almost every time.
+A single notification was delivered inline, on no thread at all; under the handler time limit
+it now runs on a worker too (see "A sync handler past its time limit keeps its thread"). That
+threads earn their keep here at all is because a handler is application code waiting on
+something almost every time.
 
 **This changed a promise.** Handler code used to be guaranteed to run alone and now does not.
 Java's never had that guarantee, so Java's users never had it to lose; ours did.
