@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Iterable
 from collections.abc import Set as AbstractSet
+from datetime import timedelta
 from typing import Any
 
 from ekbatan import ActionExecutor
@@ -31,11 +32,13 @@ class RecordingHandler(EventHandler[Any]):
         event_type: type,
         on_call: Callable[[], None] | None = None,
         aliases: Iterable[str] = (),
+        timeout: timedelta | None = None,
     ):
         self._name = name
         self._event_type = event_type
         self._on_call = on_call
         self._aliases = frozenset(aliases)
+        self._timeout = timeout
         self.received: list[EventEnvelope[Any]] = []
 
     def name(self) -> str:
@@ -43,6 +46,9 @@ class RecordingHandler(EventHandler[Any]):
 
     def aliases(self) -> AbstractSet[str]:
         return self._aliases
+
+    def timeout(self) -> timedelta | None:
+        return self._timeout
 
     def event_type(self) -> type:
         return self._event_type
@@ -145,6 +151,10 @@ class AsyncTwin(AsyncEventHandler[Any]):
     def aliases(self) -> AbstractSet[str]:
         aliases: AbstractSet[str] = self.sync.aliases()
         return aliases
+
+    def timeout(self) -> timedelta | None:
+        timeout: timedelta | None = self.sync.timeout()
+        return timeout
 
     def event_type(self) -> type:
         event_type: type = self.sync.event_type()

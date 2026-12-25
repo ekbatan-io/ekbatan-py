@@ -45,6 +45,8 @@ FULL = {
             "handling-batch-size": 25,
             "handling-max-backoff-cap": "PT5M",
             "handlingRetentionWindow": "P7D",
+            "handling-handler-timeout": "PT30S",
+            "handlingHandlerTimeoutEnabled": False,
             "handling": {"enabled": True},
         },
     },
@@ -63,6 +65,8 @@ EXPECTED_EVENTS = LocalEventHandlerConfig(
     handling_batch_size=25,
     handling_max_backoff_cap=timedelta(minutes=5),
     handling_retention_window=timedelta(days=7),
+    handling_handler_timeout=timedelta(seconds=30),
+    handling_handler_timeout_enabled=False,
     handling=HandlingConfig(enabled=True),
 )
 
@@ -95,6 +99,8 @@ handling-poll-delay = "PT1S"
 handling-batch-size = 25
 handling-max-backoff-cap = "PT5M"
 handlingRetentionWindow = "P7D"
+handling-handler-timeout = "PT30S"
+handlingHandlerTimeoutEnabled = false
 
 [ekbatan.local-event-handler.handling]
 enabled = true
@@ -130,6 +136,8 @@ handling-poll-delay = PT1S
 handling-batch-size = 25
 handling-max-backoff-cap = PT5M
 handlingRetentionWindow = P7D
+handling-handler-timeout = PT30S
+handlingHandlerTimeoutEnabled = false
 
 [ekbatan.local-event-handler.handling]
 enabled = true
@@ -324,3 +332,65 @@ def test_ini_enabled_is_read_strictly(tmp_path):
     message = refused(tmp_path, "e.ini", text)
 
     assert message == "e.ini: ekbatan.local-event-handler.handling.enabled: must be true or false"
+
+
+# -- the handler time limit ---------------------------------------------------------------------
+
+
+def test_the_handler_time_limit_left_out_is_left_to_the_job(tmp_path):
+    """Neither key written: the config holds nothing, and the job uses one minute, switched on."""
+    config = load(tmp_path, "e.yaml", yaml_of({"local-event-handler": {}}))
+
+    assert config.local_event_handler.handling_handler_timeout is None
+    assert config.local_event_handler.handling_handler_timeout_enabled is None
+
+
+@pytest.mark.parametrize("written", ["PT0S", "PT-1S", "-PT5M"])
+def test_a_handler_time_limit_of_nothing_is_refused_saying_how_to_turn_it_off(tmp_path, written):
+    message = refused(
+        tmp_path, "e.yaml", yaml_of({"local-event-handler": {"handling-handler-timeout": written}})
+    )
+
+    assert message == (
+        "e.yaml: ekbatan.local-event-handler: handling_handler_timeout must be more than zero "
+        "(left out, it is 1 minute); to turn the limit off, set "
+        "handling_handler_timeout_enabled to false"
+    )
+
+
+@pytest.mark.parametrize("written", [60, "60", "1m"])
+def test_a_handler_time_limit_must_be_an_iso_8601_duration(tmp_path, written):
+    message = refused(
+        tmp_path, "e.yaml", yaml_of({"local-event-handler": {"handlingHandlerTimeout": written}})
+    )
+
+    assert message == (
+        "e.yaml: ekbatan.local-event-handler.handlingHandlerTimeout: must be an ISO-8601 "
+        "duration such as PT10S, PT0.5S or PT5M, as Java reads it"
+    )
+
+
+@pytest.mark.parametrize("written", [False, True])
+def test_the_handler_time_limit_switch_reads_true_or_false(tmp_path, written):
+    """Text such as INI's ``false`` is read too: see the every-format test above."""
+    config = load(
+        tmp_path,
+        "e.yaml",
+        yaml_of({"local-event-handler": {"handling_handler_timeout_enabled": written}}),
+    )
+
+    assert config.local_event_handler.handling_handler_timeout_enabled is written
+
+
+@pytest.mark.parametrize("written", ["off", "false", 0])
+def test_the_handler_time_limit_switch_must_be_true_or_false(tmp_path, written):
+    message = refused(
+        tmp_path,
+        "e.yaml",
+        yaml_of({"local-event-handler": {"handling-handler-timeout-enabled": written}}),
+    )
+
+    assert message == (
+        "e.yaml: ekbatan.local-event-handler.handling-handler-timeout-enabled: "
+        "must be true or false"
+    )

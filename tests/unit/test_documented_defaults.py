@@ -14,7 +14,7 @@ from ekbatan.action.executor import ExecutionConfiguration
 from ekbatan.config import DataSourceConfig
 from ekbatan.distributedjobs import DEFAULT_POLLING_INTERVAL, EKBATAN_HEARTBEAT_INTERVAL
 from ekbatan.errors import StaleRecordError
-from ekbatan.events.dispatch import DEFAULT_MAX_BACKOFF, DEFAULT_RETENTION
+from ekbatan.events.dispatch import DEFAULT_HANDLER_TIMEOUT, DEFAULT_MAX_BACKOFF, DEFAULT_RETENTION
 from ekbatan.events.jobs import (
     DEFAULT_FANOUT_BATCH_SIZE,
     DEFAULT_HANDLING_BATCH_SIZE,
@@ -48,6 +48,8 @@ def test_the_event_pipeline_defaults_the_handler_page_tabulates() -> None:
     assert DEFAULT_HANDLING_BATCH_SIZE == 100
     assert backoff == timedelta(minutes=5)
     assert retention == timedelta(days=7)
+    handler_timeout = DEFAULT_HANDLER_TIMEOUT  # and the page's "Handler time limit" section
+    assert handler_timeout == timedelta(minutes=1)
 
 
 def test_the_execution_defaults_the_action_pages_state() -> None:

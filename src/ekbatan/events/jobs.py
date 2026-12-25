@@ -30,7 +30,12 @@ from ..distributedjobs import DistributedJob
 from ..errors import ValidationError
 from ..persistence import DatabaseRegistry
 from .config import LocalEventHandlerConfig
-from .dispatch import DEFAULT_MAX_BACKOFF, DEFAULT_RETENTION, EventDispatch
+from .dispatch import (
+    DEFAULT_HANDLER_TIMEOUT,
+    DEFAULT_MAX_BACKOFF,
+    DEFAULT_RETENTION,
+    EventDispatch,
+)
 from .fanout import EventFanout
 from .handler import EventHandlerRegistry
 from .loop import HandlerLoop
@@ -164,6 +169,11 @@ class EventHandlingJob(DistributedJob):
     the job when it is off; here the wiring is your ``build()``, so read the switch there - pass
     ``enabled=config.handling.enabled``, or leave the job out - as the examples do.
     ``enabled=False`` registers the job with a `DisabledSchedule`, so it never runs.
+
+    **Each handler call has a time limit**, one minute unless set: ``handler_timeout`` here, or
+    ``handling_handler_timeout`` in the config - this wins when both are given - or a handler's
+    own ``timeout()``. ``handler_timeout_enabled=False`` (or the config's
+    ``handling_handler_timeout_enabled``) turns every limit off. See :class:`EventDispatch`.
     """
 
     __slots__ = ("_dispatch", "_enabled", "_name", "_poll_delay")
@@ -178,11 +188,19 @@ class EventHandlingJob(DistributedJob):
         name: str = HANDLING_JOB_NAME,
         enabled: bool = True,
         handler_loop: HandlerLoop | None = None,
+        handler_timeout: timedelta | None = None,
+        handler_timeout_enabled: bool | None = None,
     ) -> None:
         tuning = config or LocalEventHandlerConfig()
         self._name = _valid_name(name, type(self).__name__)
         self._poll_delay = tuning.handling_poll_delay or DEFAULT_POLL_DELAY
         self._enabled = enabled
+        if handler_timeout is None:
+            handler_timeout = tuning.handling_handler_timeout or DEFAULT_HANDLER_TIMEOUT
+        if handler_timeout_enabled is None:
+            handler_timeout_enabled = tuning.handling_handler_timeout_enabled
+        if handler_timeout_enabled is None:
+            handler_timeout_enabled = True
         self._dispatch = EventDispatch(
             registry,
             handlers,
@@ -190,6 +208,8 @@ class EventHandlingJob(DistributedJob):
             batch_size=tuning.handling_batch_size or DEFAULT_HANDLING_BATCH_SIZE,
             retention=tuning.handling_retention_window or DEFAULT_RETENTION,
             max_backoff=tuning.handling_max_backoff_cap or DEFAULT_MAX_BACKOFF,
+            handler_timeout=handler_timeout,
+            handler_timeout_enabled=handler_timeout_enabled,
             handler_loop=handler_loop,
         )
 
@@ -295,16 +315,33 @@ class EventFanoutJobBuilder(_JobBuilder):
 class EventHandlingJobBuilder(_JobBuilder):
     """Obtain via :meth:`EventHandlingJob.builder`."""
 
-    __slots__ = ("_handler_loop",)
+    __slots__ = ("_handler_loop", "_handler_timeout", "_handler_timeout_enabled")
 
     def __init__(self) -> None:
         super().__init__()
         self._handler_loop: HandlerLoop | None = None
+        self._handler_timeout: timedelta | None = None
+        self._handler_timeout_enabled: bool | None = None
 
     def handler_loop(self, loop: HandlerLoop) -> Self:
         """The loop async handlers run on - yours to close, after what the handlers await on it.
         Without one the dispatch makes its own."""
         self._handler_loop = loop
+        return self
+
+    def handler_timeout(self, handler_timeout: timedelta | None) -> Self:
+        """How long one handler call may run before the job stops waiting for it: one minute
+        unless set here or in the config (``handling_handler_timeout``); set here, it wins.
+        More than zero - to turn the limit off, use :meth:`handler_timeout_enabled`. A handler's
+        own ``timeout()`` wins over it."""
+        self._handler_timeout = handler_timeout
+        return self
+
+    def handler_timeout_enabled(self, handler_timeout_enabled: bool | None) -> Self:
+        """``False`` turns every handler time limit off, a handler's own ``timeout()`` included:
+        the job then waits for each call however long it takes. On unless set here or in the
+        config (``handling_handler_timeout_enabled``); set here, it wins."""
+        self._handler_timeout_enabled = handler_timeout_enabled
         return self
 
     def build(self) -> EventHandlingJob:
@@ -319,6 +356,8 @@ class EventHandlingJobBuilder(_JobBuilder):
             name=self._name if self._name is not None else HANDLING_JOB_NAME,
             enabled=self._enabled if self._enabled is not None else True,
             handler_loop=self._handler_loop,
+            handler_timeout=self._handler_timeout,
+            handler_timeout_enabled=self._handler_timeout_enabled,
         )
 
 

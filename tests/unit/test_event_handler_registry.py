@@ -10,6 +10,7 @@ that is already somebody's name. Python accepted all three without a word (Dracu
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -275,3 +276,88 @@ def test_a_handle_of_the_other_kind_is_refused() -> None:
         r"is not async def: extend EventHandler instead",
     ):
         registry(PlainButAsync())  # type: ignore[arg-type]
+
+
+# -- a handler's own time limit -----------------------------------------------------------------
+
+
+class Limited(Handler):
+    def __init__(self, name: str, timeout: Any, aliases: Any = frozenset()) -> None:
+        super().__init__(name, FooEvent, aliases)
+        self._timeout = timeout
+
+    def timeout(self) -> Any:
+        return self._timeout
+
+
+def test_a_handler_has_no_time_limit_of_its_own_unless_it_says_so() -> None:
+    plain = Handler("plain", FooEvent)
+    assert plain.timeout() is None
+
+    built = registry(plain, Limited("limited", timedelta(seconds=5), aliases={"limited-before"}))
+
+    assert built.timeout_for("plain") is None, "None: the job's handler_timeout applies"
+    assert built.timeout_for("limited") == timedelta(seconds=5)
+    assert built.timeout_for("limited-before") == timedelta(seconds=5), "a row under an old name"
+    assert built.timeout_for("nobody") is None
+
+
+@pytest.mark.parametrize(
+    ("timeout", "written"),
+    [
+        (timedelta(0), "PT0S"),
+        (timedelta(seconds=-1), "PT-1S"),
+        (timedelta(milliseconds=-500), "PT-0.5S"),
+    ],
+)
+def test_a_time_limit_of_nothing_or_less_is_refused(timeout: timedelta, written: str) -> None:
+    with pytest.raises(ValidationError) as refused:
+        registry(Limited("zero", timeout))
+
+    assert str(refused.value) == (
+        f"Handler 'zero' returned a timeout() of {written}; it must be more than zero, or None to "
+        "use the job's handler_timeout"
+    )
+
+
+@pytest.mark.parametrize("timeout", [5, 1.5, "PT5S"])
+def test_a_time_limit_that_is_not_a_timedelta_is_refused(timeout: Any) -> None:
+    with pytest.raises(ValidationError) as refused:
+        registry(Limited("odd", timeout))
+
+    assert str(refused.value) == (
+        f"Handler 'odd' returned a timeout() of {timeout!r}; it must be a timedelta, or None to "
+        "use the job's handler_timeout"
+    )
+
+
+def test_a_refused_time_limit_leaves_the_registry_as_it_was() -> None:
+    builder = EventHandlerRegistry.builder().with_handler(Handler("kept", FooEvent))
+    with pytest.raises(ValidationError):
+        builder.with_handler(Limited("refused", timedelta(0), aliases={"refused-alias"}))
+
+    built = builder.build()
+    assert built.by_name("refused") is None
+    assert built.by_name("refused-alias") is None
+    assert len(built) == 1
+
+
+def test_a_time_limit_is_read_when_the_handler_is_registered_not_for_every_call() -> None:
+    """Like ``aliases()``: a limit that changed afterwards is not seen."""
+
+    class Counting(Limited):
+        asked = 0
+
+        def timeout(self) -> Any:
+            type(self).asked += 1
+            return super().timeout()
+
+    counting = Counting("counting", timedelta(seconds=2))
+    built = EventHandlerRegistry([counting])
+    assert Counting.asked == 1
+
+    counting._timeout = timedelta(seconds=9)
+    for _ in range(3):
+        assert built.timeout_for("counting") == timedelta(seconds=2)
+
+    assert Counting.asked == 1

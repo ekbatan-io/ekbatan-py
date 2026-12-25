@@ -592,11 +592,13 @@ def test_a_batch_invokes_its_handlers_concurrently(
     dispatch.close()
 
 
-def test_one_notification_is_delivered_inline_with_no_thread(
+def test_with_the_time_limit_off_one_notification_is_delivered_inline_with_no_thread(
     executor, wallet_repository, pipeline, notifications_in, handler_kind
 ):
     """The quiet batch, which is most of them. A pool would be built and never used. (An async
-    handler runs on the handler loop; the delivery pool is still never built.)"""
+    handler runs on the handler loop; the delivery pool is still never built.) Only with the
+    handler time limit off: under a limit the batch must be able to stop waiting, so the call
+    runs on a worker - the test below."""
     import threading
 
     ran_on: list[str] = []
@@ -606,15 +608,44 @@ def test_one_notification_is_delivered_inline_with_no_thread(
         on_call=lambda: ran_on.append(threading.current_thread().name),
     )
 
-    fanout, dispatch = pipeline(handler)
+    fanout, dispatch = pipeline(handler, handler_timeout_enabled=False)
     deposit(executor, wallet_repository, a_wallet(executor))
     fanout.drain_once()
     dispatch.drain_once()
 
     assert notifications_in() == {"SUCCEEDED": 1}
     assert all(pool._pool is None for pool in dispatch._delivery.values()), "no delivery pool"
+    assert all(pool._live == 0 for pool in dispatch._limited.values()), "no limited worker"
     if handler_kind == "sync":
         assert ran_on == [threading.current_thread().name]
+
+
+def test_under_the_time_limit_one_notification_is_delivered_on_a_worker(
+    executor, wallet_repository, pipeline, notifications_in, handler_kind
+):
+    """The default. The worker is a daemon thread, so one stuck in a handler for good holds up
+    neither the job's shutdown nor the end of the process."""
+    import threading
+
+    ran_on: list[threading.Thread] = []
+    handler = RecordingHandler(
+        "solo",
+        WalletMoneyDepositedEvent,
+        on_call=lambda: ran_on.append(threading.current_thread()),
+    )
+
+    fanout, dispatch = pipeline(handler)
+    deposit(executor, wallet_repository, a_wallet(executor))
+    fanout.drain_once()
+    dispatch.drain_once()
+
+    assert notifications_in() == {"SUCCEEDED": 1}
+    assert all(pool._pool is None for pool in dispatch._delivery.values()), "the old pool unused"
+    if handler_kind == "sync":
+        (thread,) = ran_on
+        assert thread is not threading.current_thread()
+        assert thread.daemon
+        assert thread.name.startswith("ekbatan-handler-")
 
 
 def test_a_batch_of_outcomes_is_one_update_per_bucket_not_one_per_row(

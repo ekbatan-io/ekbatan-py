@@ -672,7 +672,8 @@ def _typed(value: Any, declared: Any, path: str) -> Any:
     raise ValidationError(f"{path}: must be {wanted.get(target, target)}")
 
 
-#: `LocalEventHandlerConfig`'s knobs, each a duration or a count; `handling` is its own group.
+#: `LocalEventHandlerConfig`'s knobs, each a duration, a count or a switch; `handling` is its own
+#: group.
 _EVENT_KNOBS = {
     "fanout_poll_delay": timedelta,
     "fanout_batch_size": int,
@@ -680,6 +681,8 @@ _EVENT_KNOBS = {
     "handling_batch_size": int,
     "handling_max_backoff_cap": timedelta,
     "handling_retention_window": timedelta,
+    "handling_handler_timeout": timedelta,
+    "handling_handler_timeout_enabled": bool,
 }
 
 
@@ -699,7 +702,7 @@ def _local_event_handler(node: Any, path: str) -> LocalEventHandlerConfig:
         elif _EVENT_KNOBS[canonical] is timedelta:
             given[canonical] = _duration(value, where)
         else:
-            given[canonical] = _typed(value, int, where)
+            given[canonical] = _typed(value, _EVENT_KNOBS[canonical], where)
     return _validated(path, lambda: LocalEventHandlerConfig(**given))
 
 

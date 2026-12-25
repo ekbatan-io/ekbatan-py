@@ -119,6 +119,8 @@ def test_the_config_reaches_the_drainers(registry, handlers, clock):
         handling_batch_size=23,
         handling_max_backoff_cap=timedelta(minutes=2),
         handling_retention_window=timedelta(days=3),
+        handling_handler_timeout=timedelta(seconds=40),
+        handling_handler_timeout_enabled=False,
         handling=HandlingConfig(enabled=True),
     )
 
@@ -131,6 +133,83 @@ def test_the_config_reaches_the_drainers(registry, handlers, clock):
     assert handling.dispatch._batch == 23
     assert handling.dispatch._max_backoff == timedelta(minutes=2)
     assert handling.dispatch._retention == timedelta(days=3)
+    assert handling.dispatch._handler_timeout == timedelta(seconds=40)
+    assert handling.dispatch._handler_timeout_enabled is False
+
+
+def test_the_handler_time_limit_is_one_minute_and_on_unless_set(registry, handlers, clock):
+    dispatch = a_handling(registry, handlers, clock).dispatch
+
+    assert dispatch._handler_timeout == timedelta(minutes=1)
+    assert dispatch._handler_timeout_enabled is True
+
+
+def test_the_handler_time_limit_set_on_the_builder_wins_over_the_config(registry, handlers, clock):
+    tuning = LocalEventHandlerConfig(
+        handling_handler_timeout=timedelta(seconds=40), handling_handler_timeout_enabled=False
+    )
+
+    def built(**set_on_builder):
+        builder = EventHandlingJob.builder().registry(registry).handlers(handlers).clock(clock)
+        builder = builder.config(tuning)
+        if "timeout" in set_on_builder:
+            builder = builder.handler_timeout(set_on_builder["timeout"])
+        if "enabled" in set_on_builder:
+            builder = builder.handler_timeout_enabled(set_on_builder["enabled"])
+        return builder.build().dispatch
+
+    from_config = built()
+    assert from_config._handler_timeout == timedelta(seconds=40)
+    assert from_config._handler_timeout_enabled is False
+
+    from_builder = built(timeout=timedelta(seconds=7), enabled=True)
+    assert from_builder._handler_timeout == timedelta(seconds=7)
+    assert from_builder._handler_timeout_enabled is True
+
+    none_means_unset = built(timeout=None, enabled=None)
+    assert none_means_unset._handler_timeout == timedelta(seconds=40)
+    assert none_means_unset._handler_timeout_enabled is False
+
+
+@pytest.mark.parametrize(
+    ("given", "refusal"),
+    [
+        (
+            {"handler_timeout": timedelta(0)},
+            "handler_timeout must be more than zero (left out, it is 1 minute); to turn the "
+            "limit off, set handler_timeout_enabled to false",
+        ),
+        (
+            {"handler_timeout": timedelta(seconds=-3)},
+            "handler_timeout must be more than zero (left out, it is 1 minute); to turn the "
+            "limit off, set handler_timeout_enabled to false",
+        ),
+        (
+            {"handler_timeout": 60},
+            "handler_timeout must be a timedelta, got 60 (left out, it is 1 minute); to turn "
+            "the limit off, set handler_timeout_enabled to false",
+        ),
+        (
+            {"handler_timeout_enabled": "no"},
+            "handler_timeout_enabled must be True or False, got 'no'",
+        ),
+    ],
+)
+def test_a_nonsense_handler_time_limit_is_refused(registry, handlers, clock, given, refusal):
+    with pytest.raises(ValidationError) as refused:
+        a_handling(registry, handlers, clock, **given)
+
+    assert str(refused.value) == refusal
+
+
+def test_a_handler_time_limit_of_nothing_in_the_config_is_refused():
+    with pytest.raises(ValidationError) as refused:
+        LocalEventHandlerConfig(handling_handler_timeout=timedelta(0))
+
+    assert str(refused.value) == (
+        "handling_handler_timeout must be more than zero (left out, it is 1 minute); to turn "
+        "the limit off, set handling_handler_timeout_enabled to false"
+    )
 
 
 def test_an_unset_knob_falls_through_to_the_framework_default(registry, handlers, clock):

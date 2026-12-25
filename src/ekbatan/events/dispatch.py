@@ -10,6 +10,11 @@ against the failure class an ordinary ``except Exception`` misses. Letting one e
 batch's state writes means a sibling that already succeeded never has its success recorded, so
 it is invoked again on every poll: at-least-once quietly becomes once-per-poll-forever, and
 nothing in the logs says so.
+
+**A handler that never returns** is the same problem in another form: the batch waits for it, so
+its siblings' outcomes are never written and no later batch starts, on any shard. So each call
+has a time limit, one minute unless set otherwise. Past it, the batch stops waiting, records the
+call as a failure that is retried as usual, and moves on.
 """
 
 from __future__ import annotations
@@ -28,19 +33,20 @@ from .._logtext import java_duration
 from .._metrics import counter, histogram
 from ..clock import Clock, SystemClock
 from ..domain import ModelEvent
-from ..errors import EkbatanError
+from ..errors import EkbatanError, ValidationError
 from ..persistence import DatabaseRegistry
 from ..sharding import ShardIdentifier
 from ..time import Instant
-from ._across import Concurrently
+from ._across import Call, Concurrently, WithLimits
 from .handler import AnyEventHandler, AsyncEventHandler, EventEnvelope, EventHandlerRegistry
-from .loop import HandlerLoop
+from .loop import HandlerLoop, TimeLimitReached
 from .notification import EventNotification, backoff
 from .repository import EventNotificationRepository
 
 #: Java's three, name for name. `handled` is tagged with the outcome a row reached; `duration`
-#: reports only `succeeded`/`failed`, because at the moment a handler returns the only fact known
-#: is whether it threw - whether a failure becomes a retry or an expiry is decided afterwards.
+#: reports `succeeded`/`failed` - at the moment a handler returns the only fact known is whether
+#: it threw, and whether a failure becomes a retry or an expiry is decided afterwards - and
+#: `timed_out` for a call the job stopped waiting for, with the time it waited.
 HANDLED = counter(
     "ekbatan.events.handled",
     "Notification rows processed by the event-handling job, tagged by outcome",
@@ -66,6 +72,7 @@ LOG = logging.getLogger("io.ekbatan.events.localeventhandler.job.EventHandlingJo
 
 DEFAULT_RETENTION = timedelta(days=7)
 DEFAULT_MAX_BACKOFF = timedelta(minutes=5)
+DEFAULT_HANDLER_TIMEOUT = timedelta(minutes=1)
 
 
 #: What a delivery decided, each written by its own repository method.
@@ -112,6 +119,13 @@ class EventDispatch:
     loop on a thread of its own - while the delivery thread waits for it; everything else is the
     same for both kinds. Without a ``handler_loop`` the dispatch makes one, started only when an
     async handler first runs, and closes it in :meth:`close`.
+
+    **Each call has a time limit**: ``handler_timeout``, one minute unless set, or a handler's own
+    ``timeout()``. It counts from when the handler starts. Past it the batch stops waiting: an
+    async handler is cancelled, a sync one cannot be stopped and runs on, unwatched, on its
+    thread. Either way the call is recorded as a failure, retried on the usual backoff, with one
+    warning. ``handler_timeout_enabled=False`` turns every limit off, and the batch waits for
+    each handler however long it takes - this port's behaviour before the limit existed.
     """
 
     __slots__ = (
@@ -119,7 +133,10 @@ class EventDispatch:
         "_clock",
         "_delivery",
         "_handler_loop",
+        "_handler_timeout",
+        "_handler_timeout_enabled",
         "_handlers",
+        "_limited",
         "_max_backoff",
         "_notification_repository",
         "_owns_loop",
@@ -137,8 +154,16 @@ class EventDispatch:
         batch_size: int = 100,
         retention: timedelta = DEFAULT_RETENTION,
         max_backoff: timedelta = DEFAULT_MAX_BACKOFF,
+        handler_timeout: timedelta = DEFAULT_HANDLER_TIMEOUT,
+        handler_timeout_enabled: bool = True,
         handler_loop: HandlerLoop | None = None,
     ) -> None:
+        self._handler_timeout = _checked_handler_timeout(handler_timeout)
+        if not isinstance(handler_timeout_enabled, bool):
+            raise ValidationError(
+                f"handler_timeout_enabled must be True or False, got {handler_timeout_enabled!r}"
+            )
+        self._handler_timeout_enabled = handler_timeout_enabled
         self._registry = registry
         self._owns_loop = handler_loop is None
         self._handler_loop = handler_loop or HandlerLoop()
@@ -150,9 +175,14 @@ class EventDispatch:
         self._max_backoff = max_backoff
         self._shards = Concurrently(len(registry.shards), name="ekbatan-dispatch-shard", log=LOG)
         # One pool per shard, each the width of a batch - which is the shape Java has, where
-        # the executor is created inside each shard's batch rather than around the round.
+        # the executor is created inside each shard's batch rather than around the round. Which
+        # of the two a shard uses depends on the limit; the other is never built.
         self._delivery = {
             shard: Concurrently(batch_size, name=f"ekbatan-handler-{shard}", log=LOG)
+            for shard in registry.shards
+        }
+        self._limited = {
+            shard: WithLimits(batch_size, name=f"ekbatan-handler-{shard}", log=LOG)
             for shard in registry.shards
         }
 
@@ -161,7 +191,9 @@ class EventDispatch:
 
         Java forks a virtual thread per shard here too. Returns how many notifications
         reached a new state. Within one shard a batch's handlers run at the same time too,
-        one thread per notification, bounded by the batch size; a batch of one runs inline.
+        one thread per notification, bounded by the batch size. With the time limit off, a batch
+        of one runs inline; with it on, every call runs on a thread of its own, so the batch can
+        stop waiting for it.
         """
         return sum(self._shards.run(self._registry.shards, self._drain_shard))
 
@@ -172,10 +204,13 @@ class EventDispatch:
 
     def close(self) -> None:
         """Let the shard and handler pools' threads go - and the handler loop, when this
-        dispatch made it. One handed in is its owner's to close."""
+        dispatch made it. One handed in is its owner's to close. A thread still in a handler the
+        job gave up on is not waited for."""
         self._shards.close()
         for pool in self._delivery.values():
             pool.close()
+        for limited in self._limited.values():
+            limited.close()
         if self._owns_loop:
             self._handler_loop.close()
 
@@ -198,7 +233,12 @@ class EventDispatch:
         # Java forks a virtual thread per notification here and joins them. A handler is
         # application code that is almost always waiting on something, so this is time a
         # batch spends blocked rather than computing - and the GIL is released for it.
-        outcomes = self._delivery[shard].run(due, self._deliver)
+        if self._handler_timeout_enabled:
+            outcomes = self._limited[shard].run(
+                due, self._limit_for, self._deliver_within, self._gave_up
+            )
+        else:
+            outcomes = self._delivery[shard].run(due, self._deliver)
 
         # Written after the whole batch has been attempted, each bucket its own statement that
         # commits itself, in Java's order: pre-flight expiries, successes, post-failure expiries,
@@ -233,18 +273,54 @@ class EventDispatch:
         return len(outcomes)
 
     def _deliver(self, row: EventNotification) -> _Outcome:
-        now = self._clock.instant()
-        attempts = row.attempts + 1
-
-        if self._expired(row.event_date, now):
-            # Checked before invoking, not after. Handing a handler an event already known to
-            # be too old risks a side effect nobody wanted - a stale email, a reversed charge -
-            # for work that will be discarded either way.
-            # Logged once per handler for the whole batch, by `_log_discarded`, as Java does.
-            HANDLED.add(1, {"outcome": "expired_preflight", "handler": row.handler_name})
-            return _Outcome(row.id, EXPIRED_PREFLIGHT, None, row)
-
+        """One notification with no time limit, on whichever thread the pool gives it - the
+        caller's own, for a batch of one."""
+        if self._expired(row.event_date, self._clock.instant()):
+            return self._expired_preflight(row)
         started = time.monotonic()
+        return self._outcome(row, started, self._invoke(row, None))
+
+    def _deliver_within(self, row: EventNotification, call: Call) -> _Outcome | None:
+        """One notification on a worker of :class:`WithLimits`, whose batch may give up on it.
+
+        Nothing is written, logged or counted for a call the batch gave up on: the batch has
+        recorded the timeout itself, and ``None`` here goes nowhere.
+        """
+        if self._expired(row.event_date, self._clock.instant()):
+            return self._expired_preflight(row) if call.finish() else None
+        started = call.start()
+        if started is None:
+            return None  # given up on before it could start, so never started
+        deadline = started + call.limit.total_seconds()
+        result = self._invoke(row, deadline)
+        if not call.finish():
+            return None
+        if result is _TIMED_OUT:
+            return self._timed_out(row, call.limit, time.monotonic() - started)
+        return self._outcome(row, started, result)
+
+    def _limit_for(self, row: EventNotification) -> timedelta:
+        """The handler's own ``timeout()``, or the job's ``handler_timeout``."""
+        return self._handlers.timeout_for(row.handler_name) or self._handler_timeout
+
+    def _gave_up(self, row: EventNotification, limit: timedelta, waited: float) -> _Outcome:
+        """The batch's thread, at the limit of a call that had not finished."""
+        return self._timed_out(row, limit, waited)
+
+    def _expired_preflight(self, row: EventNotification) -> _Outcome:
+        # Checked before invoking, not after. Handing a handler an event already known to be
+        # too old risks a side effect nobody wanted - a stale email, a reversed charge - for
+        # work that will be discarded either way.
+        # Logged once per handler for the whole batch, by `_log_discarded`, as Java does.
+        HANDLED.add(1, {"outcome": "expired_preflight", "handler": row.handler_name})
+        return _Outcome(row.id, EXPIRED_PREFLIGHT, None, row)
+
+    def _invoke(
+        self, row: EventNotification, deadline: float | None
+    ) -> BaseException | _TimedOut | None:
+        """Call the row's handler: ``None`` when it returned, what it raised when it raised, or
+        :data:`_TIMED_OUT` when an async one was still running at ``deadline`` (a
+        ``time.monotonic()`` reading) and was cancelled. Nothing is logged or counted here."""
         try:
             handler = self._handlers.by_name(row.handler_name)
             if handler is None:
@@ -255,12 +331,18 @@ class EventDispatch:
                 raise EkbatanError(
                     f"No handler registered with name: {row.handler_name} (event {row.event_id})"
                 )
-            envelope = self._envelope(handler, row, attempts)
+            envelope = self._envelope(handler, row, row.attempts + 1)
             if isinstance(handler, AsyncEventHandler):
                 # Run on the handler loop while this thread waits, so the outcome below is
                 # decided from it exactly as from a sync one. Told by its base, which the
-                # registry has already matched to its handle().
-                self._handler_loop.run(handler.handle(envelope))
+                # registry has already matched to its handle(). Under a limit the loop cancels
+                # it at the deadline.
+                if deadline is None:
+                    self._handler_loop.run(handler.handle(envelope))
+                else:
+                    self._handler_loop.run(
+                        handler.handle(envelope), timeout=deadline - time.monotonic()
+                    )
             else:
                 handled = handler.handle(envelope)
                 if inspect.isawaitable(handled):
@@ -273,39 +355,49 @@ class EventDispatch:
                         f"{type(handler).__qualname__}.handle() returned something to await: "
                         f"extend AsyncEventHandler and make it async def"
                     )
+        except TimeLimitReached:
+            return _TIMED_OUT
         except BaseException as error:
+            # BaseException on purpose. The failure class an ordinary `except Exception`
+            # misses is exactly the one that would otherwise escape and discard this batch's
+            # siblings, whose successes would then never be recorded.
+            return error
+        return None
+
+    def _outcome(
+        self, row: EventNotification, started: float, raised: BaseException | _TimedOut | None
+    ) -> _Outcome:
+        """What a call that came back decided, logged and counted as Java logs and counts it."""
+        if isinstance(raised, BaseException):
             HANDLER_DURATION.record(
                 time.monotonic() - started,
                 {"handler": row.handler_name, "outcome": "failed"},
             )
-            # BaseException on purpose. The failure class an ordinary `except Exception`
-            # misses is exactly the one that would otherwise escape and discard this batch's
-            # siblings, whose successes would then never be recorded.
             # Java's two lines: an ordinary failure at WARN, and what Java calls an `Error` - here
             # an exception that is not an `Exception`, a cancellation - at ERROR. Both name the
             # event and carry the traceback. `attempts` is the count before this one, as Java's.
-            if isinstance(error, Exception):
+            if isinstance(raised, Exception):
                 LOG.warning(
                     "Handler '%s' threw %s while processing event %s (attempts=%d): %s",
                     row.handler_name,
-                    type(error).__name__,
+                    type(raised).__name__,
                     row.event_id,
                     row.attempts,
-                    error,
-                    exc_info=error,
+                    raised,
+                    exc_info=raised,
                 )
             else:
                 LOG.error(
                     "Handler '%s' threw Error %s while processing event %s (attempts=%d): %s",
                     row.handler_name,
-                    type(error).__name__,
+                    type(raised).__name__,
                     row.event_id,
                     row.attempts,
-                    error,
-                    exc_info=error,
+                    raised,
+                    exc_info=raised,
                 )
             # Retry or expire is decided once the whole batch has run - `_retry_or_expire`.
-            return _Outcome(row.id, FAILED, backoff(attempts, self._max_backoff), row)
+            return _Outcome(row.id, FAILED, backoff(row.attempts + 1, self._max_backoff), row)
 
         HANDLER_DURATION.record(
             time.monotonic() - started, {"handler": row.handler_name, "outcome": "succeeded"}
@@ -316,6 +408,20 @@ class EventDispatch:
             {"handler": row.handler_name},
         )
         return _Outcome(row.id, SUCCEEDED)
+
+    def _timed_out(self, row: EventNotification, limit: timedelta, waited: float) -> _Outcome:
+        """A call that ran past its limit: a failure like any other - retried on the usual
+        backoff, or expired if the retry would land past the window - with one warning, at the
+        level of a handler that threw. The limit is printed as Java prints a ``Duration``."""
+        HANDLER_DURATION.record(waited, {"handler": row.handler_name, "outcome": "timed_out"})
+        LOG.warning(
+            "Handler '%s' timed out after %s while processing event %s (attempts=%d)",
+            row.handler_name,
+            java_duration(limit),
+            row.event_id,
+            row.attempts,
+        )
+        return _Outcome(row.id, FAILED, backoff(row.attempts + 1, self._max_backoff), row)
 
     def _retry_or_expire(self, outcome: _Outcome, now: Instant) -> _Outcome:
         """A failure is retried unless its next retry would land past the retention deadline,
@@ -378,3 +484,28 @@ class EventDispatch:
             model_type=row.model_type,
             attempt=attempt,
         )
+
+
+class _TimedOut:
+    """The type of :data:`_TIMED_OUT`."""
+
+    __slots__ = ()
+
+
+#: What :meth:`EventDispatch._invoke` returns for an async handler the loop cancelled at the
+#: deadline - not an exception, because the handler raised nothing.
+_TIMED_OUT = _TimedOut()
+
+
+def _checked_handler_timeout(limit: object) -> timedelta:
+    if limit is None or not isinstance(limit, timedelta):
+        raise ValidationError(
+            f"handler_timeout must be a timedelta, got {limit!r} (left out, it is 1 minute); to "
+            "turn the limit off, set handler_timeout_enabled to false"
+        )
+    if limit <= timedelta(0):
+        raise ValidationError(
+            "handler_timeout must be more than zero (left out, it is 1 minute); to turn the limit "
+            "off, set handler_timeout_enabled to false"
+        )
+    return limit

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import contextlib
 import logging
 import os
 import threading
@@ -51,12 +52,16 @@ class HandlerLoop:
         #: wait for ever.
         self._created_in = os.getpid()
 
-    def run[T](self, work: Awaitable[T]) -> T:
+    def run[T](self, work: Awaitable[T], *, timeout: float | None = None) -> T:
         """Run ``work`` on the loop and wait for its result, from any thread but the loop's own.
 
         Whatever ``work`` raises is raised here, as it was raised: a cancellation as
         ``asyncio.CancelledError``, and a ``KeyboardInterrupt`` or ``SystemExit`` too - carried
         across rather than let loose on the loop, where asyncio would stop the loop with it.
+
+        With ``timeout``, in seconds, it waits no longer than that: ``work`` is then cancelled on
+        the loop and ``TimeoutError`` is raised here. A ``TimeoutError`` of ``work``'s own, raised
+        in time, is raised as it was.
 
         Refused with :class:`~ekbatan.errors.ForkedProcessError` in a process this loop was
         copied into by ``fork()``.
@@ -72,8 +77,13 @@ class HandlerLoop:
                 "itself. Await the work instead."
             )
         done: concurrent.futures.Future[Any] = concurrent.futures.Future()
+        #: The task, once `start` has made it, and whether it has begun to run `work`. Both are
+        #: only touched on the loop's thread.
+        task: list[asyncio.Task[None]] = []
+        begun: list[bool] = []
 
         async def guarded() -> None:
+            begun.append(True)
             try:
                 result = await work
             except asyncio.CancelledError:
@@ -85,10 +95,26 @@ class HandlerLoop:
                 done.set_result(result)
 
         def start() -> None:
-            loop.create_task(guarded())
+            task.append(loop.create_task(guarded()))
+
+        def cancel() -> None:
+            # Scheduled after `start`, and the loop runs its callbacks in order: the task exists.
+            if not begun:
+                _close(work)  # cancelled before its first step, it would never be awaited
+            if task:
+                task[0].cancel()
 
         loop.call_soon_threadsafe(start)
-        return done.result()  # type: ignore[no-any-return]
+        if timeout is None:
+            return done.result()  # type: ignore[no-any-return]
+        try:
+            return done.result(min(max(timeout, 0.0), threading.TIMEOUT_MAX))  # type: ignore[no-any-return]
+        except TimeoutError:
+            if done.done():
+                return done.result()  # type: ignore[no-any-return]
+        with contextlib.suppress(RuntimeError):  # the loop was closed meanwhile, work and all
+            loop.call_soon_threadsafe(cancel)
+        raise TimeLimitReached(f"{work!r} did not finish within {timeout}s; cancelled")
 
     @property
     def running(self) -> bool:
@@ -151,6 +177,12 @@ class HandlerLoop:
                 ready.wait()
                 self._loop, self._thread = loop, thread
             return self._loop
+
+
+class TimeLimitReached(TimeoutError):
+    """:meth:`HandlerLoop.run` stopped waiting for its work at the ``timeout`` it was given, and
+    cancelled it. A ``TimeoutError``, so a caller need not know this class; dispatch tells it from
+    a ``TimeoutError`` a handler raised itself."""
 
 
 def _close(work: Awaitable[Any]) -> None:

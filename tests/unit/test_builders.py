@@ -410,6 +410,8 @@ def test_the_event_handler_config_built_with_every_setter_matches_the_constructo
         .handling_batch_size(20)
         .handling_max_backoff_cap(timedelta(minutes=5))
         .handling_retention_window(timedelta(days=1))
+        .handling_handler_timeout(timedelta(seconds=45))
+        .handling_handler_timeout_enabled(False)
         .handling(HandlingConfig.builder().enabled(True).build())
         .build()
     )
@@ -421,6 +423,8 @@ def test_the_event_handler_config_built_with_every_setter_matches_the_constructo
         handling_batch_size=20,
         handling_max_backoff_cap=timedelta(minutes=5),
         handling_retention_window=timedelta(days=1),
+        handling_handler_timeout=timedelta(seconds=45),
+        handling_handler_timeout_enabled=False,
         handling=HandlingConfig(enabled=True),
     )
 

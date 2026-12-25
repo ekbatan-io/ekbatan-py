@@ -11,7 +11,7 @@ consumer, and it can only do that if everything it needed arrived in the envelop
 
 A handler runs after the action that emitted its event has committed - later, on dispatch's own
 threads, never inside the action. It extends :class:`EventHandler` - Java's ``EventHandler``,
-with its ``name()``, ``aliases()``, ``event_type()`` and ``handle()`` - or
+with its ``name()``, ``aliases()``, ``timeout()``, ``event_type()`` and ``handle()`` - or
 :class:`AsyncEventHandler`, whose ``handle()`` is ``async def`` to await an ``ekbatan.aio``
 executor: dispatch then runs it on its handler loop, and decides success, retry and expiry from
 it exactly as for a sync one.
@@ -25,9 +25,11 @@ from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, Self
 
 from .._builder import FieldBuilder
+from .._logtext import java_duration
 from ..domain import ModelEvent
 from ..errors import ValidationError
 from ..time import Instant
@@ -98,6 +100,16 @@ class _HandlerCore[E: ModelEvent[Any]](ABC):
         renamed from still find it. None unless overridden, as Java's ``Set.of()``."""
         return frozenset()
 
+    def timeout(self) -> timedelta | None:
+        """How long one call of this handler may run before the handling job stops waiting for
+        it, when that should differ from the job's ``handler_timeout`` - longer or shorter.
+
+        ``None`` unless overridden, as Java's ``Optional.empty()``: the job's limit applies. Read
+        once, when the handler is registered, and refused there unless it is more than zero.
+        With the job's ``handler_timeout_enabled`` off, no call has a limit, this one included.
+        """
+        return None
+
     @abstractmethod
     def event_type(self) -> type[E]:
         """The event this subscribes to. Subscription is by type; a handler that receives
@@ -106,7 +118,8 @@ class _HandlerCore[E: ModelEvent[Any]](ABC):
 
 class EventHandler[E: ModelEvent[Any]](_HandlerCore[E]):
     """Reacts to one event type - Java's ``EventHandler``, extended rather than implemented:
-    write ``name()``, ``event_type()`` and ``handle()``; ``aliases()`` is empty unless overridden.
+    write ``name()``, ``event_type()`` and ``handle()``; ``aliases()`` is empty and ``timeout()``
+    is the job's unless overridden.
 
     Runs on dispatch's threads, after the action that emitted the event has committed.
     """
@@ -118,7 +131,8 @@ class EventHandler[E: ModelEvent[Any]](_HandlerCore[E]):
 
 class AsyncEventHandler[E: ModelEvent[Any]](_HandlerCore[E]):
     """An :class:`EventHandler` whose ``handle()`` is ``async def`` - for one that awaits an
-    ``ekbatan.aio`` executor. The same ``name()``, ``aliases()`` and ``event_type()``.
+    ``ekbatan.aio`` executor. The same ``name()``, ``aliases()``, ``timeout()`` and
+    ``event_type()``.
 
     It runs on dispatch's handler loop (``ekbatan.events.HandlerLoop``), a batch at a time; what
     it awaits must belong to that loop. Raising records a failure and schedules a retry, as for a
@@ -144,11 +158,14 @@ class EventHandlerRegistry:
     only, because the outbox stores events by that name.
     """
 
-    __slots__ = ("_by_event", "_by_lookup", "_types_by_short_name")
+    __slots__ = ("_by_event", "_by_lookup", "_timeouts", "_types_by_short_name")
 
     def __init__(self, handlers: object = ()) -> None:
         #: Java's ``handlersByLookupName``: every name and every alias, each once.
         self._by_lookup: dict[str, AnyEventHandler] = {}
+        #: Each handler's own ``timeout()``, read once when it was added, under every name it
+        #: answers to.
+        self._timeouts: dict[str, timedelta | None] = {}
         #: Java's ``eventTypesBySimpleName``.
         self._types_by_short_name: dict[str, type] = {}
         self._by_event: dict[str, list[AnyEventHandler]] = {}
@@ -189,11 +206,14 @@ class EventHandlerRegistry:
                 f"{_qualified(previous)} and {_qualified(event_type)}"
             )
 
+        timeout = _checked_timeout(handler, name)
+
         self._types_by_short_name[short_name] = event_type
         self._by_lookup[name] = handler
         aliases = handler.aliases()
         if aliases is None:
             raise ValidationError("handler.aliases() cannot be None")
+        self._timeouts[name] = timeout
         for alias in aliases:
             if not isinstance(alias, str) or not alias.strip():
                 raise ValidationError("handler.aliases() cannot contain blank values")
@@ -201,6 +221,7 @@ class EventHandlerRegistry:
                 raise ValidationError(f"Handler alias duplicates canonical name: {name}")
             self._refuse_a_taken_lookup_name(alias)
             self._by_lookup[alias] = handler
+            self._timeouts[alias] = timeout
         self._by_event.setdefault(short_name, []).append(handler)
         return self
 
@@ -227,6 +248,12 @@ class EventHandlerRegistry:
     def by_name(self, name: str) -> AnyEventHandler | None:
         """Resolve a queued row's handler name, following a rename if one was declared."""
         return self._by_lookup.get(name)
+
+    def timeout_for(self, name: str) -> timedelta | None:
+        """The ``timeout()`` of the handler a queued row's name resolves to, as it was when the
+        handler was registered: ``None`` when it has none of its own, or nothing answers to the
+        name."""
+        return self._timeouts.get(name)
 
     def __len__(self) -> int:
         return sum(len(handlers) for handlers in self._by_event.values())
@@ -324,6 +351,25 @@ class EventHandlerRegistryBuilder:
 
     def build(self) -> EventHandlerRegistry:
         return EventHandlerRegistry(self._handlers)
+
+
+def _checked_timeout(handler: AnyEventHandler, name: str) -> timedelta | None:
+    """A handler's own limit: none, or a ``timedelta`` of more than zero - a limit of nothing
+    would give up on every call before it started."""
+    timeout = handler.timeout()
+    if timeout is None:
+        return None
+    if not isinstance(timeout, timedelta):
+        raise ValidationError(
+            f"Handler '{name}' returned a timeout() of {timeout!r}; it must be a timedelta, or "
+            f"None to use the job's handler_timeout"
+        )
+    if timeout <= timedelta(0):
+        raise ValidationError(
+            f"Handler '{name}' returned a timeout() of {java_duration(timeout)}; it must be more "
+            f"than zero, or None to use the job's handler_timeout"
+        )
+    return timeout
 
 
 def _qualified(cls: type) -> str:
