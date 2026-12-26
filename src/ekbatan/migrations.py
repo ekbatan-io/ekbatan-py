@@ -1795,27 +1795,34 @@ def emit_ddl(metadata: MetaData, dialect: str) -> str:
     A starting point for the first migration - run it, read it, commit it as a file. Generated
     once and then owned by you, rather than regenerated behind your back on every deploy.
 
-    The event tables are written where the framework reads them, in ``eventlog``, created
+    The event tables are written where they are declared - ``eventlog`` unless
+    :func:`~ekbatan.schema.outbox_table` was given another schema - and that schema is created
     first: a schema on PostgreSQL, a database of its own on MySQL and MariaDB - Java's
-    ``V0000__create_eventlog_database.sql``. On SQLite they are in the file itself
+    ``V0000__create_eventlog_database.sql``. On SQLite ``eventlog`` is the file itself
     (:func:`~ekbatan.schema.eventlog_translation`).
     """
-    from .schema import _EVENTLOG_CREATES, EVENTLOG_SCHEMA, eventlog_translation
+    from .schema import _EVENT_TABLE, EVENTLOG_SCHEMA, _eventlog_creates, eventlog_translation
 
     target_dialect = _dialect(dialect)
     translation = eventlog_translation(target_dialect.name) or {}
     statements: list[str] = []
-    schema_created = False
+    created: set[str] = set()
     for original in metadata.sorted_tables:
         table = original
-        if original.schema in translation:
+        schema = original.schema
+        if schema in translation:
             # Copied rather than altered: the caller's metadata keeps the table as declared.
             # `None` is SQLAlchemy's documented "the target metadata's schema", which its type
             # stub leaves out.
-            table = original.to_metadata(MetaData(), schema=cast(Any, translation[original.schema]))
-        elif original.schema == EVENTLOG_SCHEMA and not schema_created:
-            statements.append(f"{_EVENTLOG_CREATES[target_dialect.name]};")
-            schema_created = True
+            table = original.to_metadata(MetaData(), schema=cast(Any, translation[schema]))
+        elif (
+            schema is not None
+            and schema not in created
+            and (schema == EVENTLOG_SCHEMA or original.info.get(_EVENT_TABLE))
+            and target_dialect.name in (creates := _eventlog_creates(schema))
+        ):
+            statements.append(f"{creates[target_dialect.name]};")
+            created.add(schema)
         statements.append(str(CreateTable(table).compile(dialect=target_dialect)).strip() + ";")
         # By name: `table.indexes` is a set, so its order changes from one process to the next,
         # and output that is committed as a file has to be the same every time it is generated.

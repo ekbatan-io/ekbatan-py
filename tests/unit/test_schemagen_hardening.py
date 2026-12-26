@@ -75,6 +75,7 @@ TOP_KEYS = [
     "views",
     "forced-types",
     "default-forced-types",
+    "eventlog-schema",
 ]
 FORCED_KEYS = [
     "name",
@@ -335,7 +336,9 @@ def test_paths_are_relative_to_the_file_and_absolute_ones_are_kept(tmp_path: Pat
     assert config.out == tmp_path / ".." / "gen" / "schema.py"
 
 
-@pytest.mark.parametrize("key", ["image", "includes", "excludes", "url", "migrations", "out"])
+@pytest.mark.parametrize(
+    "key", ["image", "includes", "excludes", "url", "migrations", "out", "eventlog-schema"]
+)
 def test_an_empty_setting_is_refused_rather_than_read_as_the_default(
     tmp_path: Path, key: str
 ) -> None:

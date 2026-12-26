@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ..errors import ValidationError
+from ..schema import EVENTLOG_SCHEMA, _checked_eventlog_schema
 
 __all__ = ["DEFAULT_FORCED_TYPES", "ForcedType", "SchemagenConfig", "load_config"]
 
@@ -201,6 +202,11 @@ class SchemagenConfig:
     ``includes`` and ``excludes`` are regular expressions over table names (and
     ``schema.table``), whole-text, as jOOQ's are. The migration history tables are always left
     out, as ``includeFlywayTable(false)`` leaves Flyway's.
+
+    ``eventlog_schema`` is where the migrations put the two event tables - the layout's
+    ``eventlog_schema``, ``eventlog`` unless it names another. They are read from there and
+    written as ``EVENTS`` and ``EVENT_NOTIFICATIONS``, declared in it. No effect on SQLite, where
+    they are in the file itself.
     """
 
     migrations: Path | None = None
@@ -213,8 +219,10 @@ class SchemagenConfig:
     views: bool = True
     forced_types: tuple[ForcedType, ...] = ()
     default_forced_types: bool = True
+    eventlog_schema: str = EVENTLOG_SCHEMA
 
     def __post_init__(self) -> None:
+        _checked_eventlog_schema(self.eventlog_schema, "eventlog_schema")
         # Empty is never "the default", however it is given - the file, a flag, a caller: it
         # used to be read as no setting at all, or as a pattern matching nothing (`--include=`).
         for label in ("includes", "excludes", "image", "url"):
@@ -262,6 +270,7 @@ _KEYS = {
     "views",
     "forced-types",
     "default-forced-types",
+    "eventlog-schema",
 }
 _FORCED_KEYS = {
     "name",
@@ -357,6 +366,12 @@ def config_from_table(table: Mapping[str, Any], *, base: Path, source: str) -> S
         raise ValidationError(
             f"{where}: schemas holds an empty name; remove it, or name the schema"
         )
+    eventlog_schema = text("eventlog-schema")
+    if eventlog_schema is not None:
+        try:
+            _checked_eventlog_schema(eventlog_schema, "eventlog-schema")
+        except ValidationError as error:
+            raise ValidationError(f"{where}: {error}") from None
     return SchemagenConfig(
         migrations=path("migrations"),
         out=path("out"),
@@ -368,6 +383,7 @@ def config_from_table(table: Mapping[str, Any], *, base: Path, source: str) -> S
         views=flag("views", True),
         forced_types=forced_types,
         default_forced_types=flag("default-forced-types", True),
+        eventlog_schema=eventlog_schema or EVENTLOG_SCHEMA,
     )
 
 

@@ -17,15 +17,18 @@ everywhere - measured at 3,528 kB against Java's 56 kB on 500,000 rows with a 1%
 Indexes belong to whoever creates the table, which is the application's migrations, where Java
 puts them too: `V0001__eventlog.sql`.
 
-**Where the two event tables live is fixed, as Java's, and nothing passes them.** They are
-``eventlog.events`` and ``eventlog.event_notifications``: the executor's default persister, the
-fan-out job and the handling job all name them themselves. On PostgreSQL ``eventlog`` is a
-schema of its own, in every database. On MySQL and MariaDB a schema *is* a database, so
-``eventlog`` is a database of its own beside the application's, created by the first migration
-(``CREATE DATABASE IF NOT EXISTS eventlog``) - and there is one per server, shared by every
-database on it: two shards or two applications on one server write into the same two tables.
-SQLite has no schemas, so there the two tables live in its one file, and every connection
-ekbatan opens maps ``eventlog`` onto it - :func:`eventlog_translation`.
+**Where the two event tables live: ``eventlog``, unless the application names another
+schema.** They are ``eventlog.events`` and ``eventlog.event_notifications`` by default, and
+``<name>.events`` and ``<name>.event_notifications`` when the layout says
+``eventlog_schema=<name>`` (:attr:`ekbatan.config.ShardingConfig.eventlog_schema`). The registry
+carries the name, and the executor's default persister, the fan-out job and the handling job take
+the tables from it. On PostgreSQL the schema is a schema of its own, in every database. On MySQL
+and MariaDB a schema *is* a database, so it is a database of its own beside the application's,
+created by the first migration (``CREATE DATABASE IF NOT EXISTS eventlog``) - and the server
+shares it: two applications on one server that keep the default write into the same two tables,
+so each sets a name of its own. SQLite has no schemas, so there the two tables live in its one
+file whatever the setting says, and every connection ekbatan opens maps ``eventlog`` onto it -
+:func:`eventlog_translation`.
 
 Two rules that outlive any one dialect:
 
@@ -37,6 +40,8 @@ Two rules that outlive any one dialect:
 
 from __future__ import annotations
 
+import functools
+import re
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import datetime
@@ -64,6 +69,8 @@ from sqlalchemy.engine import Dialect
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.types import TypeDecorator, TypeEngine, UserDefinedType
 
+from .errors import ValidationError
+
 __all__ = [
     "EVENTLOG_SCHEMA",
     "UNSET",
@@ -82,9 +89,30 @@ __all__ = [
 ]
 
 
-#: The schema the two event tables are declared in - Java's ``eventlog``. See the module notes for
-#: where it is on each database.
+#: The schema the two event tables are in unless the application names another - Java's
+#: ``eventlog``. See the module notes for where it is on each database.
 EVENTLOG_SCHEMA: Final = "eventlog"
+
+#: What another name for that schema may be: 1 to 63 lowercase letters, digits and underscores,
+#: not starting with a digit.
+_EVENTLOG_SCHEMA_NAME: Final = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+
+
+def _checked_eventlog_schema(value: object, label: str) -> str:
+    """``value``, if it is a name the event tables' schema may have; refused, naming ``label``,
+    if not.
+
+    At most 63 characters, PostgreSQL's limit (MySQL's is 64). Lowercase, because the migrations
+    that create the schema write its name unquoted while the framework's queries quote it: on
+    PostgreSQL ``Orders`` would be created as ``orders`` and then not be found. And nothing but
+    letters, digits and underscores, so configuration text never becomes part of a statement.
+    """
+    if isinstance(value, str) and _EVENTLOG_SCHEMA_NAME.fullmatch(value):
+        return value
+    raise ValidationError(
+        f"{label} must be 1 to 63 lowercase letters, digits or underscores, not starting with a "
+        f"digit; got {value!r}"
+    )
 
 
 def eventlog_translation(dialect: str) -> dict[str, str | None] | None:
@@ -376,20 +404,29 @@ def sql_type(spelling: str) -> TypeEngine[Any]:
     return _SqlType(spelling)
 
 
-#: What makes ``eventlog`` exist before a table is created in it, by SQLAlchemy dialect name: a
-#: schema on PostgreSQL, a database on MySQL and MariaDB (Java's
-#: ``V0000__create_eventlog_database.sql``). SQLite has nothing to make.
-_EVENTLOG_CREATES: Final = {
-    "postgresql": f"CREATE SCHEMA IF NOT EXISTS {EVENTLOG_SCHEMA}",
-    "mysql": f"CREATE DATABASE IF NOT EXISTS {EVENTLOG_SCHEMA}",
-    "mariadb": f"CREATE DATABASE IF NOT EXISTS {EVENTLOG_SCHEMA}",
-}
+def _eventlog_creates(name: str) -> dict[str, str]:
+    """What makes the schema ``name`` exist before a table is created in it, by SQLAlchemy
+    dialect name: a schema on PostgreSQL, a database on MySQL and MariaDB (Java's
+    ``V0000__create_eventlog_database.sql``). SQLite has nothing to make."""
+    return {
+        "postgresql": f"CREATE SCHEMA IF NOT EXISTS {name}",
+        "mysql": f"CREATE DATABASE IF NOT EXISTS {name}",
+        "mariadb": f"CREATE DATABASE IF NOT EXISTS {name}",
+    }
+
+
+#: What makes ``eventlog`` itself exist, by SQLAlchemy dialect name.
+_EVENTLOG_CREATES: Final = _eventlog_creates(EVENTLOG_SCHEMA)
+
+#: The key in ``Table.info`` that marks one of the two event tables, whatever schema it is in.
+_EVENT_TABLE: Final = "ekbatan_event_table"
 
 
 def _creates_eventlog(table: Table) -> Table:
-    """``create_all`` makes ``eventlog`` before the table - it creates no schema, and no
+    """``create_all`` makes the table's schema before the table - it creates no schema, and no
     database, by itself: the schema on PostgreSQL, the database on MySQL and MariaDB."""
-    for dialect, statement in _EVENTLOG_CREATES.items():
+    table.info[_EVENT_TABLE] = True
+    for dialect, statement in _eventlog_creates(str(table.schema)).items():
         event.listen(
             table,
             "before_create",
@@ -399,13 +436,16 @@ def _creates_eventlog(table: Table) -> Table:
     return table
 
 
-def outbox_table(metadata: MetaData) -> Table:
+def outbox_table(metadata: MetaData, *, schema: str = EVENTLOG_SCHEMA) -> Table:
     """``eventlog.events``: one row per emitted event, plus one per unit of work that emitted
     none.
 
-    The name and the schema are fixed, as Java's are: the framework reads and writes exactly this
-    table, so it takes no other. ``eventlog`` is a schema on PostgreSQL, a database of its own on
-    MySQL and MariaDB, and the file itself on SQLite - see :func:`eventlog_translation`.
+    The table's name is fixed, as Java's is: the framework reads and writes exactly this table.
+    Its schema is ``eventlog`` unless ``schema`` names another - the one the layout's
+    ``eventlog_schema`` names, for the framework to find it there. ``eventlog`` is a schema on
+    PostgreSQL, a database of its own on MySQL and MariaDB, and the file itself on SQLite - see
+    :func:`eventlog_translation`. On SQLite declare it with the default: there the framework
+    uses the file's own tables whatever the layout says.
 
     On MySQL and MariaDB ``action_params`` and ``payload`` are text that must be JSON
     (``LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`` with a ``JSON_VALID`` check), not
@@ -436,14 +476,14 @@ def outbox_table(metadata: MetaData) -> Table:
             Column("delivered", Boolean, nullable=False),
             _holds_json("events", "action_params"),
             _holds_json("events", "payload"),
-            schema=EVENTLOG_SCHEMA,
+            schema=_checked_eventlog_schema(schema, "schema"),
         )
     )
 
 
-def notifications_table(metadata: MetaData) -> Table:
-    """``eventlog.event_notifications``: one row per (event, subscriber). Fixed, as
-    :func:`outbox_table`.
+def notifications_table(metadata: MetaData, *, schema: str = EVENTLOG_SCHEMA) -> Table:
+    """``eventlog.event_notifications``: one row per (event, subscriber). Its name is fixed and
+    its schema is ``eventlog`` unless ``schema`` names another, as :func:`outbox_table`'s.
 
     The event's context is denormalised onto it so that dispatch never has to read the events
     table again - and so a handler's envelope is one row.
@@ -481,7 +521,7 @@ def notifications_table(metadata: MetaData) -> Table:
             ),
             _holds_json("event_notifications", "action_params"),
             _holds_json("event_notifications", "payload"),
-            schema=EVENTLOG_SCHEMA,
+            schema=_checked_eventlog_schema(schema, "schema"),
         )
     )
 
@@ -516,3 +556,14 @@ def scheduled_tasks_table(
 _FRAMEWORK_METADATA = MetaData()
 _EVENTS: Final = outbox_table(_FRAMEWORK_METADATA)
 _EVENT_NOTIFICATIONS: Final = notifications_table(_FRAMEWORK_METADATA)
+
+
+@functools.cache
+def _event_tables(schema: str) -> tuple[Table, Table]:
+    """``events`` and ``event_notifications`` in ``schema``, as the framework reads and writes
+    them - built once per name, each pair on a metadata of its own. ``eventlog``'s are the two
+    above."""
+    if schema == EVENTLOG_SCHEMA:
+        return _EVENTS, _EVENT_NOTIFICATIONS
+    metadata = MetaData()
+    return outbox_table(metadata, schema=schema), notifications_table(metadata, schema=schema)

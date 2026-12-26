@@ -32,11 +32,11 @@ from ._guards import refuse_if_forked, refuse_on_an_event_loop
 from ._logtext import java_list, java_shard, java_shard_pair
 from ._redact import redact_url
 from ._tracing import Span, span
-from .config import DataSourceConfig, ShardingConfig, ShardMemberConfig
+from .config import DataSourceConfig, ShardingConfig, ShardMemberConfig, _eventlog_schema
 from .config import _unknown_shard_policy as _policy
 from .errors import TransactionContextError, TransactionThreadError, ValidationError
 from .fetching import Db, FetchResult
-from .schema import eventlog_translation
+from .schema import EVENTLOG_SCHEMA, _event_tables, eventlog_translation
 from .sharding import ShardIdentifier, UnknownShardPolicy
 
 if TYPE_CHECKING:
@@ -504,13 +504,21 @@ class _ShardRegistry[TM: _ShardManager]:
     so they are answered once, here. Only building a manager and closing one differ.
     """
 
-    __slots__ = ("_created_in", "_managers", "default_shard", "dialect", "unknown_shard_policy")
+    __slots__ = (
+        "_created_in",
+        "_eventlog_schema",
+        "_managers",
+        "default_shard",
+        "dialect",
+        "unknown_shard_policy",
+    )
 
     def __init__(
         self,
         managers: Mapping[ShardIdentifier, TM],
         default_shard: ShardIdentifier | None = None,
         unknown_shard_policy: UnknownShardPolicy = UnknownShardPolicy.USE_DEFAULT_SHARD,
+        eventlog_schema: str = EVENTLOG_SCHEMA,
     ) -> None:
         if not managers:
             raise ValidationError("at least one database is required")
@@ -538,6 +546,7 @@ class _ShardRegistry[TM: _ShardManager]:
         self._managers = dict(managers)
         self.default_shard = default_shard
         self.unknown_shard_policy = _policy(unknown_shard_policy)
+        self._eventlog_schema = _eventlog_schema(eventlog_schema)
         self.dialect = self._managers[default_shard].dialect
         #: The process that built it, so closing it in a copy is refused before any shard is.
         self._created_in = os.getpid()
@@ -549,7 +558,32 @@ class _ShardRegistry[TM: _ShardManager]:
         managers = {
             shard: cls._manager(shard, member, config.dialect) for shard, member in config.members()
         }
-        return cls(managers, config.default_shard, config.unknown_shard_policy)
+        return cls(
+            managers, config.default_shard, config.unknown_shard_policy, config.eventlog_schema
+        )
+
+    @property
+    def eventlog_schema(self) -> str:
+        """The schema the two event tables are in, on every shard: ``eventlog`` unless the
+        layout, or :meth:`~_ShardRegistryBuilder.with_eventlog_schema`, names another. The
+        executor's default persister, fan-out and handling take the tables from here. Read only,
+        as Java's final field: a repository built over the registry keeps the tables it took.
+
+        Every registry an application builds over the same databases needs the same name - one
+        built by hand for the handlers or the jobs, beside the one built from the layout, is given
+        ``layout.eventlog_schema`` too. On SQLite it has no effect: the tables are in the file
+        itself.
+        """
+        return self._eventlog_schema
+
+    @property
+    def _event_tables(self) -> tuple[Table, Table]:
+        """``events`` and ``event_notifications`` where this registry's shards keep them. On
+        SQLite the file's own, whatever the name: ``eventlog`` is mapped onto the file there, and
+        no other name is."""
+        if self.dialect == "sqlite":
+            return _event_tables(EVENTLOG_SCHEMA)
+        return _event_tables(self._eventlog_schema)
 
     @staticmethod
     def _manager(shard: ShardIdentifier, member: ShardMemberConfig, dialect: str) -> TM:
@@ -732,7 +766,7 @@ class _ShardRegistryBuilder[TM: _ShardManager, R]:
     disagree - the mistake the constructor has to check for cannot be written here.
     """
 
-    __slots__ = ("_default_shard", "_managers", "_unknown_shard_policy")
+    __slots__ = ("_default_shard", "_eventlog_schema", "_managers", "_unknown_shard_policy")
 
     #: The registry ``build()`` makes.
     _builds: Any
@@ -741,6 +775,7 @@ class _ShardRegistryBuilder[TM: _ShardManager, R]:
         self._managers: dict[ShardIdentifier, TM] = {}
         self._default_shard: ShardIdentifier | None = None
         self._unknown_shard_policy = UnknownShardPolicy.USE_DEFAULT_SHARD
+        self._eventlog_schema = EVENTLOG_SCHEMA
 
     def with_database(self, manager: TM) -> Self:
         self._managers[manager.shard] = manager
@@ -757,8 +792,17 @@ class _ShardRegistryBuilder[TM: _ShardManager, R]:
         self._unknown_shard_policy = _policy(unknown_shard_policy)
         return self
 
+    def with_eventlog_schema(self, eventlog_schema: str | None) -> Self:
+        """The schema the two event tables are in - ``layout.eventlog_schema`` for a registry
+        built by hand beside one built from the layout. ``None`` means the default, ``eventlog``,
+        as Java's null does."""
+        self._eventlog_schema = _eventlog_schema(eventlog_schema)
+        return self
+
     def build(self) -> R:
-        built: R = self._builds(self._managers, self._default_shard, self._unknown_shard_policy)
+        built: R = self._builds(
+            self._managers, self._default_shard, self._unknown_shard_policy, self._eventlog_schema
+        )
         return built
 
 

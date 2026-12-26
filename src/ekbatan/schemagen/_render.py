@@ -95,12 +95,13 @@ def q(value: str) -> str:
     return lit(value)
 
 
-def _base_name(relation: Relation) -> str:
+def _base_name(relation: Relation, eventlog_schema: str = EVENTLOG_SCHEMA) -> str:
     """The name a relation's constant and record are made from: the table's own, qualified by its
-    schema when it has one - except the event tables in ``eventlog``, which are ``EVENTS`` and
-    ``EVENT_NOTIFICATIONS`` on every database, as the framework names them."""
+    schema when it has one - except the event tables in ``eventlog``, or the schema
+    ``eventlog_schema`` names, which are ``EVENTS`` and ``EVENT_NOTIFICATIONS`` on every
+    database, as the framework names them."""
     name = relation.table.name
-    if relation.schema is None or (relation.schema == EVENTLOG_SCHEMA and name in EVENT_TABLES):
+    if relation.schema is None or (relation.schema == eventlog_schema and name in EVENT_TABLES):
         return name
     return f"{relation.schema}_{name}"
 
@@ -802,7 +803,7 @@ class _Writer:
         return []
 
     def record_of(self, relation: Relation) -> str:
-        return record_name(_base_name(relation))
+        return record_name(_base_name(relation, self.reflected.eventlog_schema))
 
     def _rowid_alias(self, relation: Relation, column: Column[Any]) -> bool:
         """Whether the column is SQLite's ``INTEGER PRIMARY KEY``: the rowid under another name,
@@ -1069,7 +1070,7 @@ class _Writer:
         return None
 
     def name_of(self, relation: Relation) -> str:
-        return constant(_base_name(relation))
+        return constant(_base_name(relation, self.reflected.eventlog_schema))
 
     # -- the framework's tables ---------------------------------------------------------------
 
@@ -1077,9 +1078,13 @@ class _Writer:
         helper = FRAMEWORK_TABLES[relation.table.name]
         self.helpers.add(helper)
         name = self.name_of(relation)
-        # The event tables' schema is fixed in the helper; only db-scheduler's table takes one.
-        takes_schema = relation.table.name not in EVENT_TABLES
-        schema = f", schema={q(relation.schema)}" if takes_schema and relation.schema else ""
+        # The event tables' schema is the helper's own, `eventlog`, unless they were read from
+        # another; db-scheduler's table takes whichever it was read from.
+        if relation.table.name in EVENT_TABLES:
+            takes_schema = relation.schema not in (None, EVENTLOG_SCHEMA)
+        else:
+            takes_schema = relation.schema is not None
+        schema = f", schema={q(str(relation.schema))}" if takes_schema else ""
         lines = [f"{name} = {helper}(metadata{schema})"]
 
         from sqlalchemy import MetaData

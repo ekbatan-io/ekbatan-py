@@ -1,8 +1,10 @@
 """The two tables the local event handler reads and writes, one repository each.
 
 Java's ``EventEntityRepository`` and ``EventNotificationRepository`` in the local event handler
-module, method for method. Each names its table itself, as Java's do - ``eventlog.events`` and
-``eventlog.event_notifications``; see :mod:`ekbatan.schema` for where that is on each database.
+module, method for method. Each takes its table from the registry - ``events`` and
+``event_notifications`` in its :attr:`~ekbatan.persistence.DatabaseRegistry.eventlog_schema`,
+``eventlog`` unless the layout names another; see :mod:`ekbatan.schema` for where that is on each
+database.
 
 The writes go through the shard's open transaction when there is one, as Java's
 ``txDbElseDb`` does. The two reads do not, as Java's do not: ``find_undelivered`` and
@@ -22,7 +24,6 @@ from ..action.outbox import EventEntity
 from ..errors import ValidationError
 from ..fetching import Db
 from ..persistence import DatabaseRegistry, insert_ignoring_duplicates
-from ..schema import _EVENT_NOTIFICATIONS, _EVENTS
 from ..sharding import ShardIdentifier
 from ..time import Instant
 from .notification import EventNotification, EventNotificationState
@@ -33,11 +34,13 @@ __all__ = ["EventEntityRepository", "EventNotificationRepository"]
 class _ShardRepository:
     __slots__ = ("_registry", "_table")
 
-    def __init__(self, database_registry: DatabaseRegistry, table: Table) -> None:
+    def __init__(self, database_registry: DatabaseRegistry, *, notifications: bool) -> None:
         if database_registry is None:
             raise ValidationError("database_registry cannot be None")
         self._registry = database_registry
-        self._table = table
+        # Where the registry keeps them: `eventlog`, or the schema the layout names.
+        events, event_notifications = database_registry._event_tables
+        self._table: Table = event_notifications if notifications else events
 
     @contextmanager
     def _tx_db_else_db(self, shard: ShardIdentifier) -> Iterator[Connection]:
@@ -71,7 +74,7 @@ class EventEntityRepository(_ShardRepository):
     __slots__ = ()
 
     def __init__(self, database_registry: DatabaseRegistry) -> None:
-        super().__init__(database_registry, _EVENTS)
+        super().__init__(database_registry, notifications=False)
 
     def find_undelivered(
         self, shard: ShardIdentifier, handled_event_types: Collection[str], limit: int
@@ -115,7 +118,7 @@ class EventNotificationRepository(_ShardRepository):
     __slots__ = ()
 
     def __init__(self, database_registry: DatabaseRegistry) -> None:
-        super().__init__(database_registry, _EVENT_NOTIFICATIONS)
+        super().__init__(database_registry, notifications=True)
 
     def add_all_no_result(
         self, notifications: Collection[EventNotification], shard: ShardIdentifier

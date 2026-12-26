@@ -182,6 +182,7 @@ def build(settings: Settings | None = None, *, clock: Clock | None = None) -> Wa
                 AsyncDataSource.from_config(_required(default_member, "handlersConfig")),
             )
         )
+        .with_eventlog_schema(layout.eventlog_schema)
         .build()
     )
     handler_executor = (
@@ -210,7 +211,7 @@ def build(settings: Settings | None = None, *, clock: Clock | None = None) -> Wa
     # wallet's shard, so fan-out and dispatch must reach every one. One scheduler for the whole
     # layout, on the default shard's pool - one job each, not one per shard.
     jobs_data_sources: dict[ShardIdentifier, DataSource] = {}
-    events_builder = DatabaseRegistry.builder()
+    events_builder = DatabaseRegistry.builder().with_eventlog_schema(layout.eventlog_schema)
     for shard, member in layout.members():
         source = DataSource.from_config(_required(member, "jobsConfig"))
         jobs_data_sources[shard] = source

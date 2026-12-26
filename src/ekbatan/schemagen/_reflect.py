@@ -33,14 +33,14 @@ FRAMEWORK_TABLES = {
     "scheduled_tasks": "scheduled_tasks_table",
 }
 
-#: The two event tables - in ``eventlog``, a schema on PostgreSQL and a database on MySQL and
-#: MariaDB, and in the file itself on SQLite (see `ekbatan.schema.eventlog_translation`) - and
-#: written either way as `outbox_table(metadata)` and `notifications_table(metadata)`, whose schema
-#: is fixed.
+#: The two event tables - in ``eventlog``, or the schema ``eventlog_schema`` names: a schema on
+#: PostgreSQL and a database on MySQL and MariaDB, and the file itself on SQLite (see
+#: `ekbatan.schema.eventlog_translation`) - and written either way as `outbox_table(metadata)` and
+#: `notifications_table(metadata)`, with the schema when it is not ``eventlog``.
 EVENT_TABLES = frozenset({"events", "event_notifications"})
 
-#: Where ``eventlog`` is a schema or a database of its own, by SQLAlchemy dialect name - the
-#: databases whose event tables are read from it.
+#: Where the event tables' schema is a schema or a database of its own, by SQLAlchemy dialect
+#: name - the databases whose event tables are read from it.
 EVENTLOG_DIALECTS = frozenset({"postgresql", "mysql", "mariadb"})
 
 #: Tables that belong to the migration machinery and to nobody else - this framework's history,
@@ -126,6 +126,9 @@ class Reflected:
     """Everything a run read from the database."""
 
     dialect_name: str
+    #: The schema the event tables were read from where they have one of their own:
+    #: ``eventlog``, or the one the configuration names.
+    eventlog_schema: str = EVENTLOG_SCHEMA
     tables: list[Relation] = field(default_factory=list)
     views: list[Relation] = field(default_factory=list)
     framework: list[Relation] = field(default_factory=list)
@@ -171,7 +174,8 @@ def reflect(engine: Engine, config: SchemagenConfig) -> Reflected:
     """Read every table and view the configuration asks for, and what is needed to type them."""
     inspector = inspect(engine)
     default = inspector.default_schema_name
-    result = Reflected(dialect_name=engine.dialect.name)
+    result = Reflected(dialect_name=engine.dialect.name, eventlog_schema=config.eventlog_schema)
+    eventlog = config.eventlog_schema
 
     # The connection's own schema first, unqualified; then the others, qualified. Naming the
     # connection's own schema in `schemas` - `public`, as Java's builds do - means the same.
@@ -179,15 +183,16 @@ def reflect(engine: Engine, config: SchemagenConfig) -> Reflected:
     for name in config.schemas:
         if name != default and name not in wanted:
             wanted.append(name)
-    # The event tables are in `eventlog` - a schema on PostgreSQL, a database on MySQL and MariaDB:
-    # read them from there - and nothing else of it, unless `schemas` names it.
+    # The event tables are in `eventlog`, or the schema `eventlog_schema` names - a schema on
+    # PostgreSQL, a database on MySQL and MariaDB: read them from there - and nothing else of it,
+    # unless `schemas` names it.
     eventlog_only = False
     if (
         engine.dialect.name in EVENTLOG_DIALECTS
-        and EVENTLOG_SCHEMA not in wanted
-        and EVENTLOG_SCHEMA in inspector.get_schema_names()
+        and eventlog not in wanted
+        and eventlog in inspector.get_schema_names()
     ):
-        wanted.append(EVENTLOG_SCHEMA)
+        wanted.append(eventlog)
         eventlog_only = True
 
     for schema in wanted:
@@ -209,7 +214,7 @@ def reflect(engine: Engine, config: SchemagenConfig) -> Reflected:
         for table in sorted(metadata.tables.values(), key=lambda t: t.name):
             if table.schema != schema:
                 continue
-            if eventlog_only and schema == EVENTLOG_SCHEMA and table.name not in EVENT_TABLES:
+            if eventlog_only and schema == eventlog and table.name not in EVENT_TABLES:
                 continue
             if table.name in BOOKKEEPING or not _included(table.name, schema_name, config):
                 continue
@@ -357,7 +362,7 @@ def _note_unread_schemas(inspector: object, default: str | None, result: Reflect
     for name in sorted(names):
         if name == default or name in SYSTEM_SCHEMAS or name.startswith("pg_"):
             continue
-        if name == EVENTLOG_SCHEMA and result.dialect_name in EVENTLOG_DIALECTS:
+        if name == result.eventlog_schema and result.dialect_name in EVENTLOG_DIALECTS:
             continue  # read already, for its event tables
         tables = inspector.get_table_names(schema=name)  # type: ignore[attr-defined]
         if tables:

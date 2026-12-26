@@ -152,7 +152,7 @@ def build(
     # A sync registry over every shard, on each member's `jobsConfig`: an event commits on its
     # wallet's shard, so fan-out and dispatch must reach every one.
     jobs_data_sources: dict[ShardIdentifier, DataSource] = {}
-    events_builder = DatabaseRegistry.builder()
+    events_builder = DatabaseRegistry.builder().with_eventlog_schema(layout.eventlog_schema)
     for shard, member in layout.members():
         source = DataSource.from_config(_required(member, "jobsConfig"))
         jobs_data_sources[shard] = source

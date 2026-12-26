@@ -26,7 +26,6 @@ from .._tracing import Span, span
 from ..domain import ModelEvent
 from ..errors import ValidationError
 from ..persistence import DatabaseRegistry
-from ..schema import _EVENTS
 from ..sharding import ShardIdentifier
 from ..time import Instant
 
@@ -214,8 +213,9 @@ class EventEntityRepository:
     """The outbox table's reads and writes for the persister - Java's package-private
     ``EventEntityRepository`` in the single-table-JSON package.
 
-    Names ``eventlog.events`` itself, as Java's does - see :mod:`ekbatan.schema` for where that
-    is on each database.
+    ``events`` in the registry's :attr:`~ekbatan.persistence.DatabaseRegistry.eventlog_schema`,
+    ``eventlog`` unless the layout names another - see :mod:`ekbatan.schema` for where that is
+    on each database.
     """
 
     __slots__ = ("_registry", "_table")
@@ -224,7 +224,7 @@ class EventEntityRepository:
         if database_registry is None:
             raise ValidationError("database_registry cannot be None")
         self._registry = database_registry
-        self._table = _EVENTS
+        self._table = database_registry._event_tables[0]
 
     @contextmanager
     def _tx_db_else_db(self, shard: ShardIdentifier) -> Iterator[Connection]:

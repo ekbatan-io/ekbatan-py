@@ -379,6 +379,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--exclude", help="tables to leave out: a regular expression")
     parser.add_argument("--no-views", action="store_true", help="leave the views out")
     parser.add_argument(
+        "--eventlog-schema",
+        help="the schema (or MySQL database) the migrations put the two event tables in "
+        "(default eventlog)",
+    )
+    parser.add_argument(
         "--no-default-forced-types",
         action="store_true",
         help="force only your own types, not Ekbatan's built-in ones",
@@ -397,6 +402,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             excludes=args.exclude,
             views=False if args.no_views else None,
             default_forced_types=False if args.no_default_forced_types else None,
+            eventlog_schema=args.eventlog_schema,
         )
         generate(args.migrations, args.out, url=args.url, image=args.image, config=settings)
     except ValidationError as error:

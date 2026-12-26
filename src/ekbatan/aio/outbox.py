@@ -17,7 +17,6 @@ from sqlalchemy import func, insert, select
 from ..action.outbox import EventEntity, _SingleTableJson
 from ..domain import ModelEvent
 from ..errors import ValidationError
-from ..schema import _EVENTS
 from ..sharding import ShardIdentifier
 from ..time import Instant
 from .persistence import AsyncDatabaseRegistry
@@ -40,7 +39,7 @@ class AsyncEventEntityRepository:
         if database_registry is None:
             raise ValidationError("database_registry cannot be None")
         self._registry = database_registry
-        self._table = _EVENTS
+        self._table = database_registry._event_tables[0]
 
     async def count(self, shard: ShardIdentifier) -> int:
         async with self._registry.manager(shard).connection() as conn:

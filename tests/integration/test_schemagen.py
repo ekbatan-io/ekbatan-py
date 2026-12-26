@@ -160,6 +160,56 @@ def test_the_migration_bookkeeping_tables_are_left_out(generated: Path) -> None:
     assert "ekbatan_schema_history" not in generated.read_text()
 
 
+def test_event_tables_under_another_schema_are_read_from_it_and_declared_in_it(
+    tmp_path: Path, backend: Backend, dialect: str
+) -> None:
+    """``eventlog-schema``: the migrations put the event tables in ``orders_eventlog``, so they
+    are read from there, and still written as ``EVENTS`` and ``EVENT_NOTIFICATIONS``, declared
+    in it - no note about a schema left unread. On SQLite the setting has no effect: the tables
+    are in the file, declared as ever."""
+    from ekbatan.migrations import emit_ddl
+    from ekbatan.schema import notifications_table, outbox_table
+
+    name = "orders_eventlog"
+    declared = "eventlog" if dialect == "sqlite" else name
+    framework = MetaData()
+    outbox_table(framework, schema=declared)
+    notifications_table(framework, schema=declared)
+    ddl = emit_ddl(framework, SQLALCHEMY_NAME[dialect])
+    root = migrations(tmp_path / "migrations", APP[_family(dialect)], ddl)
+    out = tmp_path / "app" / "schema.py"
+    url = fresh(backend)
+    try:
+        with notes() as found:
+            generate(
+                root,
+                out,
+                url=url,
+                config=SchemagenConfig(forced_types=(UUID_IDS,), eventlog_schema=name),
+            )
+    finally:
+        if dialect in ("mysql", "mariadb"):
+            dropping = create_engine(url)
+            try:
+                with dropping.begin() as conn:
+                    conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+            finally:
+                dropping.dispose()
+
+    text_ = out.read_text()
+    module = load(out)
+    if dialect == "sqlite":
+        assert "EVENTS = outbox_table(metadata)\n" in text_
+        assert module.EVENTS.schema == "eventlog"
+        return
+    assert f'EVENTS = outbox_table(metadata, schema="{name}")' in text_
+    assert f'EVENT_NOTIFICATIONS = notifications_table(metadata, schema="{name}")' in text_
+    assert "ORDERS_EVENTLOG" not in text_, "named as the framework names them"
+    assert module.EVENTS.schema == name
+    assert module.EVENT_NOTIFICATIONS.schema == name
+    assert not [n for n in found if name in n], found
+
+
 def test_a_unique_key_survives(generated: Path, dialect: str) -> None:
     """Not decoration: the saga example relies on one for its idempotency. MySQL has no unique
     constraint apart from its unique index, so there it is an index."""

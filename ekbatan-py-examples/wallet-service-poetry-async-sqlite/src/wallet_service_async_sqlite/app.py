@@ -127,6 +127,7 @@ def build(*, config_file: Path = CONFIG_FILE, clock: Clock | None = None) -> Wal
         .with_default_database(
             AsyncTransactionManager(layout.default_shard, AsyncDataSource.from_config(primary))
         )
+        .with_eventlog_schema(layout.eventlog_schema)
         .build()
     )
     handler_executor = (

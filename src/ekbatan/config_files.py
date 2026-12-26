@@ -73,6 +73,7 @@ from .config import (
     ShardGroupConfig,
     ShardingConfig,
     ShardMemberConfig,
+    _eventlog_schema,
 )
 from .distributedjobs.config import JobsConfig
 from .errors import ValidationError
@@ -470,7 +471,9 @@ def _entries(node: Any, path: str, allowed: set[str]) -> dict[str, tuple[str, An
 
 
 def _sharding(node: Any, path: str) -> ShardingConfig:
-    entries = _entries(node, path, {"default_shard", "groups", "unknown_shard_policy"})
+    entries = _entries(
+        node, path, {"default_shard", "groups", "unknown_shard_policy", "eventlog_schema"}
+    )
     if "default_shard" not in entries:
         raise ValidationError(f"{path}: default-shard is required")
     if "groups" not in entries:
@@ -495,6 +498,15 @@ def _sharding(node: Any, path: str) -> ShardingConfig:
                 settings["unknown_shard_policy"] = UnknownShardPolicy.from_(word)
             except ValidationError as error:
                 raise ValidationError(f"{path}.{policy_key}: {error}") from None
+    if "eventlog_schema" in entries:
+        schema_key, schema = entries["eventlog_schema"]
+        try:
+            settings["eventlog_schema"] = _eventlog_schema(_text(schema, f"{path}.{schema_key}"))
+        except ValidationError as error:
+            message = str(error)
+            if message.startswith(f"{path}.{schema_key}"):
+                raise
+            raise ValidationError(f"{path}.{schema_key}: {message}") from None
     return _validated(
         path,
         lambda: ShardingConfig(

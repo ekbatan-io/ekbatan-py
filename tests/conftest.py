@@ -233,13 +233,15 @@ def _registry(
     *,
     kind: Any = DatabaseRegistry,
     driver: str | None = None,
+    eventlog_schema: str | None = None,
 ) -> Any:
     """A registry over freshly emptied databases.
 
     ``kind`` is for ``ekbatan.aio``'s runs: an ``AsyncDatabaseRegistry`` over the same databases.
     The urls stay the sync ones - the async registry connects through each database's default
     async driver in their place - and ``driver`` names a driver of its own instead. The schema
-    is still migrated and emptied on the sync driver, as everywhere else.
+    is still migrated and emptied on the sync driver, as everywhere else. ``eventlog_schema`` is
+    the layout's, ``eventlog`` when left out.
     """
     for name in names.values():
         backend.prepare(name, metadata)
@@ -267,21 +269,26 @@ def _registry(
         ShardingConfig.builder()
         .default_shard(next(iter(names)))
         .groups(g.build() for g in groups.values())
+        .eventlog_schema(eventlog_schema)
         .build()
     )
     return kind.from_config(config)
 
 
 def _either_registry(
-    backend: Backend, names: dict[ShardIdentifier, str], portal: Portal | None
+    backend: Backend,
+    names: dict[ShardIdentifier, str],
+    portal: Portal | None,
+    *,
+    eventlog_schema: str | None = None,
 ) -> Iterator[Any]:
     """A sync registry, or - in an async run - an async one over the same databases, through
     each database's default async driver, made blocking."""
     if portal is None:
-        with _registry(backend, names) as reg:
+        with _registry(backend, names, eventlog_schema=eventlog_schema) as reg:
             yield reg
         return
-    made = _registry(backend, names, kind=AsyncDatabaseRegistry)
+    made = _registry(backend, names, kind=AsyncDatabaseRegistry, eventlog_schema=eventlog_schema)
     try:
         yield portal.wrap(made)
     finally:

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, NoReturn, Self
 from ._credentials import require_none_in
 from ._redact import HIDDEN, redact_url
 from .errors import ValidationError
+from .schema import EVENTLOG_SCHEMA, _checked_eventlog_schema
 from .sharding import ShardIdentifier, UnknownShardPolicy
 
 if TYPE_CHECKING:
@@ -298,6 +299,18 @@ class ShardingConfig:
     #: :attr:`~UnknownShardPolicy.FAIL` raises instead. For a deployment that holds the whole
     #: layout, where an unregistered shard can only be a bug.
     unknown_shard_policy: UnknownShardPolicy = UnknownShardPolicy.USE_DEFAULT_SHARD
+    #: The schema the two event tables are in: ``events`` and ``event_notifications``. ``eventlog``
+    #: when left out.
+    #:
+    #: On PostgreSQL it is a schema in each shard's database. On MySQL and MariaDB it is a
+    #: database of its own on the server, beside the application's - so two applications on one
+    #: server share it unless each names its own (``wallet_eventlog``, ``orders_eventlog``). The
+    #: tables must already be there: the application's migrations create them, under this name.
+    #: On SQLite it has no effect: the tables are in the file itself.
+    #:
+    #: 1 to 63 lowercase letters, digits and underscores, not starting with a digit. ``None`` is
+    #: the default, as Java's null is.
+    eventlog_schema: str = EVENTLOG_SCHEMA
 
     def __post_init__(self) -> None:
         if self.default_shard is None:
@@ -309,6 +322,7 @@ class ShardingConfig:
         object.__setattr__(
             self, "unknown_shard_policy", _unknown_shard_policy(self.unknown_shard_policy)
         )
+        object.__setattr__(self, "eventlog_schema", _eventlog_schema(self.eventlog_schema))
 
         # Java does not check this: a repeated (group, member) there builds a second pool,
         # overwrites the first in the registry's map, and leaves it open with nothing holding it.
@@ -382,6 +396,15 @@ class ShardingConfig:
                 ),
             ),
         )
+
+
+def _eventlog_schema(value: object) -> str:
+    """The event tables' schema given, or ``eventlog`` for ``None`` - as Java's null is - and
+    refused, naming ``eventlog_schema``, unless it is 1 to 63 lowercase letters, digits and
+    underscores, not starting with a digit."""
+    if value is None:
+        return EVENTLOG_SCHEMA
+    return _checked_eventlog_schema(value, "eventlog_schema")
 
 
 def _unknown_shard_policy(value: object) -> UnknownShardPolicy:
@@ -613,12 +636,13 @@ class ShardingConfigBuilder:
     ``with_group`` appends one; ``groups`` replaces the list.
     """
 
-    __slots__ = ("_default_shard", "_groups", "_unknown_shard_policy")
+    __slots__ = ("_default_shard", "_eventlog_schema", "_groups", "_unknown_shard_policy")
 
     def __init__(self) -> None:
         self._default_shard: ShardIdentifier | None = None
         self._groups: list[ShardGroupConfig] = []
         self._unknown_shard_policy = UnknownShardPolicy.USE_DEFAULT_SHARD
+        self._eventlog_schema = EVENTLOG_SCHEMA
 
     def default_shard(self, default_shard: ShardIdentifier) -> Self:
         self._default_shard = default_shard
@@ -638,9 +662,16 @@ class ShardingConfigBuilder:
         self._unknown_shard_policy = _unknown_shard_policy(unknown_shard_policy)
         return self
 
+    def eventlog_schema(self, eventlog_schema: str | None) -> Self:
+        """The schema the two event tables are in - see :attr:`ShardingConfig.eventlog_schema`.
+        ``None`` means the default, ``eventlog``, as Java's null does."""
+        self._eventlog_schema = _eventlog_schema(eventlog_schema)
+        return self
+
     def build(self) -> ShardingConfig:
         return ShardingConfig(
             default_shard=self._default_shard,  # type: ignore[arg-type]  # None is refused
             groups=tuple(self._groups),
             unknown_shard_policy=self._unknown_shard_policy,
+            eventlog_schema=self._eventlog_schema,
         )
