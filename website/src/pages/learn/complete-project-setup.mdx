@@ -389,8 +389,9 @@ container with nothing set. Elsewhere, set the variables the file names.
 
 <div data-db="mysql mariadb">
 
-The login is root because the first migration (step 5) creates a second database, `eventlog`, for
-the framework's event tables. Any login allowed to create that database and to use it will do.
+The login is root because the first migration (step 5) creates a second database,
+`wallet_eventlog`, for the framework's event tables. Any login allowed to create that database and
+to use it will do.
 
 </div>
 
@@ -749,6 +750,14 @@ own `server_settings`, and aiomysql runs `init_command` as PyMySQL does.
 
 </div>
 
+<div data-db="mysql mariadb">
+
+**`eventlogSchema` names the database the framework's two event tables go in**, `wallet_eventlog`.
+On MySQL and MariaDB it sits on the server beside `wallet`, shared by every database there, so it
+is named after the service. Step 5 creates it.
+
+</div>
+
 <div data-db="sqlite">
 
 **One url, no login.** SQLite has neither a server nor users. Handling is switched on under
@@ -763,9 +772,10 @@ SQLite's async default.
 
 </div>
 
-**The namespace** is written into every outbox row, which is what lets two applications share
-one database without reading each other's events. Change it after the fact and the rows already
-written are, correctly, no longer yours.
+**The namespace** is written into every outbox row, so a reader of the event stream can tell
+which application wrote it. It doesn't keep two applications apart - the event handling jobs don't
+read it; each application's own event tables do that. Change it after the fact and the rows
+already written carry the old name.
 
 ## 5. Add the migrations
 
@@ -780,6 +790,12 @@ says what shape they must have. They are the same in both modes.
 
 <div data-db="pg">
 
+The framework's two event tables go in a schema of their own, `eventlog` unless you choose another
+name. On PostgreSQL that default is fine: each database has its own `eventlog`, so another service
+with its own database never sees these tables. To use another name, set `eventlog-schema` in
+`ekbatan.yaml` and write it where these files say `eventlog` - see
+[Naming the schema](/reference/tables/events/#naming-the-schema).
+
 | File | What it is |
 |---|---|
 | `V0001__eventlog.sql` | the framework's outbox - `eventlog.events`, and `eventlog.event_notifications` for the in-process handlers, in a schema of their own |
@@ -793,22 +809,24 @@ says what shape they must have. They are the same in both modes.
 
 | File | What it is |
 |---|---|
-| `V0000__create_eventlog_database.sql` | the `eventlog` database, where the framework's two event tables go |
-| `V0001__eventlog.sql` | the framework's outbox - `eventlog.events`, and `eventlog.event_notifications` for the in-process handlers |
+| `V0000__create_eventlog_database.sql` | the `wallet_eventlog` database, where the framework's two event tables go |
+| `V0001__eventlog.sql` | the framework's outbox - `wallet_eventlog.events`, and `wallet_eventlog.event_notifications` for the in-process handlers |
 | `V0002__scheduled_tasks.sql` | the job scheduler's table; the event handlers run on the scheduler |
 | `V0003__wallets.sql` | your domain table |
 | `V0004__notifications.sql` | what the deposit handler (step 11) writes |
 
-### The `eventlog` database
+### The `wallet_eventlog` database
 
-MySQL and MariaDB have no schemas inside a database - a schema *is* a database. So `eventlog`,
-where the framework keeps `events` and `event_notifications`, is a database of its own beside
-`wallet`, and the first migration makes it. It runs on `wallet`'s connection, so the login needs
-the right to create a database and to use it - root here (step 2).
+MySQL and MariaDB have no schemas inside a database - a schema *is* a database. So the framework
+keeps `events` and `event_notifications` in a database of their own beside `wallet`, and that
+database belongs to the whole server, shared by every database on it. So it is named after the
+service: `wallet_eventlog`, the name `eventlogSchema` gives in `ekbatan.yaml` (step 4). A second
+service on the same server names its own, such as `orders_eventlog`, and the two never see each
+other's events. Left out, the name is `eventlog` - see
+[Naming the schema](/reference/tables/events/#naming-the-schema).
 
-There is one `eventlog` per server, shared by every database on it: two shards, or two services,
-on one server write into the same two tables. A second service on this server names its own,
-with `eventlog-schema` - see [Naming the schema](/reference/tables/events/#naming-the-schema).
+The first migration makes the database. It runs on `wallet`'s connection, so the login needs the
+right to create a database and to use it - root here (step 2).
 
 </div>
 
@@ -868,8 +886,8 @@ notifications_table(metadata)
 print(emit_ddl(metadata, "postgresql"))  # or "mysql", "mariadb"
 ```
 
-On MySQL and MariaDB the first statement it prints, `CREATE DATABASE IF NOT EXISTS eventlog;`, is
-the file `V0000`.
+On MySQL and MariaDB the two calls take the database's name, `schema="wallet_eventlog"`, and the
+first statement it prints, `CREATE DATABASE IF NOT EXISTS wallet_eventlog;`, is the file `V0000`.
 
 An applied file is never edited: the migrator records a checksum of each one and refuses to start
 when an applied file has changed, been renamed or gone missing. A change goes in the next file.
@@ -1848,6 +1866,10 @@ sync `DatabaseRegistry` on `jobsConfig`. All of it is built from the same `ekbat
 `aclose()` closes it in order: the jobs first, then the handler's pool on its own loop, then the
 rest. The same `app.py` serves all three databases: which one is the url's business.
 
+The two registries built with `builder()` get the event tables' name from the layout,
+`with_eventlog_schema(layout.eventlog_schema)`; one built with `from_config` carries it already.
+Leave it out and they look for `eventlog`, which on MySQL and MariaDB this service doesn't have.
+
 </div>
 
 <div data-db="sqlite" data-mode="async">
@@ -1927,7 +1949,7 @@ docker exec wallet-pg psql -U ekbatan -d wallet -c '\dt public.*' -c '\dt eventl
 <div data-db="mysql">
 
 ```bash
-docker exec wallet-mysql mysql -uroot -pekbatan -e 'SHOW TABLES FROM wallet; SHOW TABLES FROM eventlog'
+docker exec wallet-mysql mysql -uroot -pekbatan -e 'SHOW TABLES FROM wallet; SHOW TABLES FROM wallet_eventlog'
 ```
 
 </div>
@@ -1935,7 +1957,7 @@ docker exec wallet-mysql mysql -uroot -pekbatan -e 'SHOW TABLES FROM wallet; SHO
 <div data-db="mariadb">
 
 ```bash
-docker exec wallet-mariadb mariadb -uroot -pekbatan -e 'SHOW TABLES FROM wallet; SHOW TABLES FROM eventlog'
+docker exec wallet-mariadb mariadb -uroot -pekbatan -e 'SHOW TABLES FROM wallet; SHOW TABLES FROM wallet_eventlog'
 ```
 
 </div>
@@ -1943,7 +1965,7 @@ docker exec wallet-mariadb mariadb -uroot -pekbatan -e 'SHOW TABLES FROM wallet;
 <div data-db="pg mysql mariadb">
 
 `ekbatan_schema_history` (the migrator's own), `notifications`, `scheduled_tasks` and `wallets` -
-and in `eventlog`, `event_notifications` and `events`.
+and in `eventlog` (`wallet_eventlog` on MySQL and MariaDB), `event_notifications` and `events`.
 
 Create a wallet and deposit into it. It starts at 100.00, so the stipend job (step 12), which
 tops up wallets below that, leaves it alone:
@@ -1985,7 +2007,7 @@ docker exec wallet-pg psql -U ekbatan -d wallet -c \
 
 ```bash
 docker exec wallet-mysql mysql -uroot -pekbatan wallet -e \
-  'SELECT action_name, model_type, event_type, delivered FROM eventlog.events ORDER BY event_date'
+  'SELECT action_name, model_type, event_type, delivered FROM wallet_eventlog.events ORDER BY event_date'
 ```
 
 | action_name | model_type | event_type | delivered |
@@ -2000,7 +2022,7 @@ docker exec wallet-mysql mysql -uroot -pekbatan wallet -e \
 
 ```bash
 docker exec wallet-mariadb mariadb -uroot -pekbatan wallet -e \
-  'SELECT action_name, model_type, event_type, delivered FROM eventlog.events ORDER BY event_date'
+  'SELECT action_name, model_type, event_type, delivered FROM wallet_eventlog.events ORDER BY event_date'
 ```
 
 | action_name | model_type | event_type | delivered |

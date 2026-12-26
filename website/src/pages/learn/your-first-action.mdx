@@ -324,6 +324,9 @@ ORDER BY event_date DESC
 LIMIT 5;
 ```
 
+On MySQL and MariaDB the table's database is named after your service, so it is
+`wallet_eventlog.events` there - see [Naming the schema](/reference/tables/events/#naming-the-schema).
+
 One row, with `event_type = 'WalletMoneyDepositedEvent'`, `model_type = 'Wallet'` and a payload of
 `{"modelId": "...", "modelName": "Wallet", "amount": 10.00, "newBalance": ...}`. The `wallets` row shows the new balance and
 `version + 1`. Both changed inside **one** transaction — see

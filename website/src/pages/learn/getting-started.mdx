@@ -214,6 +214,11 @@ For the API details, read [ActionExecutor](/reference/action-executor/).
 
 After commit, `eventlog.events` contains a durable row. From there, you choose how to use it.
 
+`eventlog` is the schema the framework's two tables go in unless you name another. On PostgreSQL
+each database has its own; on MySQL and MariaDB it is a database shared by the whole server, so
+each service names its own, such as `wallet_eventlog` - see
+[Naming the schema](/reference/tables/events/#naming-the-schema).
+
 ```text
 eventlog.events
       |

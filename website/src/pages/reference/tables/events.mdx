@@ -161,37 +161,30 @@ notifications_table(metadata, schema="orders_eventlog")
 print(emit_ddl(metadata, "postgresql"))  # starts with CREATE SCHEMA IF NOT EXISTS orders_eventlog;
 ```
 
-### Moving an existing log to a new name
+### Renaming it later
 
-Changing the setting doesn't move tables that already exist. To move them:
+Choose the name before your first migration. To rename it later, move the two tables in a new
+migration of your own, ship it together with the new name in the config, and stop every running
+copy of the application first. On PostgreSQL:
 
-1. Let a streaming connector and the local event handler finish what is waiting. A Debezium
-   topic's name follows the schema: `<prefix>.eventlog.events` becomes
-   `<prefix>.orders_eventlog.events`.
-2. Stop every running copy of the application; a copy left running would go on using `eventlog`
-   after the move.
-3. Move the two tables in a new migration of your own, not by hand, so a database your
-   migrations build later - a new environment, CI, a test - ends up the same. On PostgreSQL:
-   ```sql
-   CREATE SCHEMA IF NOT EXISTS orders_eventlog;
-   ALTER TABLE eventlog.events SET SCHEMA orders_eventlog;
-   ALTER TABLE eventlog.event_notifications SET SCHEMA orders_eventlog;
-   ```
-   On MySQL and MariaDB:
-   ```sql
-   CREATE DATABASE IF NOT EXISTS orders_eventlog;
-   RENAME TABLE eventlog.events TO orders_eventlog.events,
-                eventlog.event_notifications TO orders_eventlog.event_notifications;
-   ```
-   Their rows and indexes move with them, and anything else of yours in `eventlog` stays where it
-   is. `IF NOT EXISTS` is there because MySQL and MariaDB can't roll back a schema change, so the
-   migration can run again after a failed rename, once
-   [repaired](/reference/migrations/#a-migration-that-failed-half-way-repair).
-4. In the same release, set the new name in the config and update the streaming connector's
-   include lists. On MySQL and MariaDB, grant the application's login the new database before the
-   migration runs. Then start the application.
+```sql
+CREATE SCHEMA IF NOT EXISTS orders_eventlog;
+ALTER TABLE eventlog.events SET SCHEMA orders_eventlog;
+ALTER TABLE eventlog.event_notifications SET SCHEMA orders_eventlog;
+```
 
-Ekbatan has no tool for this.
+On MySQL and MariaDB:
+
+```sql
+CREATE DATABASE IF NOT EXISTS orders_eventlog;
+RENAME TABLE eventlog.events TO orders_eventlog.events,
+             eventlog.event_notifications TO orders_eventlog.event_notifications;
+```
+
+Rows and indexes move with the tables. On MySQL and MariaDB, grant the login the new database
+first. A schema change can't be rolled back there, so a failed rename runs again only once
+[repaired](/reference/migrations/#a-migration-that-failed-half-way-repair), and `IF NOT EXISTS` lets it. A streaming
+connector's include lists, and Debezium's topic names, follow the new name.
 
 ## Why the JSON columns are text on MySQL
 

@@ -90,32 +90,9 @@ Rewrite such a url to `mariadb+pymysql://` before you use it.
 
 ## Migration order
 
-The framework's two event tables go in a database of their own, `eventlog`, beside yours: on
-MariaDB a schema *is* a database. Your first migration creates it, and the next puts the tables in
-it:
-
-```
-migrations/
-  V0000__create_eventlog_database.sql   # CREATE DATABASE IF NOT EXISTS eventlog;
-  V0001__eventlog.sql                   # eventlog.events + eventlog.event_notifications + indexes
-  V0002__scheduled_tasks.sql            # only if you run distributed jobs or in-process handlers
-  V0003__wallets.sql                    # your domain tables
-```
-
-The migrations run on your database's connection, so the login needs the right to create
-`eventlog` and to use it. Root has it. Any other login needs one grant, given once by root, and
-the grant works even before the database exists:
-
-```sql
-GRANT ALL PRIVILEGES ON eventlog.* TO 'wallet'@'%';
-```
-
-**Give every application on a server its own name for `eventlog`.** `eventlog` is shared by
-every database on the server, so a separate application database is not enough: two
-applications that keep the default write into the same two tables. The fan-out job picks
-undelivered rows by event type alone, and the `namespace` doesn't keep them apart, so where two
-applications use the same event name, each one's handlers also get the other's events. Name one
-per application in the layout:
+The framework's two event tables go in a database of their own, beside yours: on MariaDB a schema
+*is* a database. That database belongs to the whole server, shared by every database on it, so
+name it after your application - `wallet_eventlog` here - in the layout:
 
 ```yaml
 ekbatan:
@@ -123,17 +100,31 @@ ekbatan:
     eventlog-schema: wallet_eventlog
 ```
 
-Then write that name where your migrations say `eventlog`, and grant it to a login other than
-root:
+Your first migration creates it, and the next puts the tables in it:
 
-```sql
-CREATE DATABASE IF NOT EXISTS wallet_eventlog;                -- V0000
-GRANT ALL PRIVILEGES ON wallet_eventlog.* TO 'wallet'@'%';    -- once, as root
+```
+migrations/
+  V0000__create_eventlog_database.sql   # CREATE DATABASE IF NOT EXISTS wallet_eventlog;
+  V0001__eventlog.sql                   # the two event tables in wallet_eventlog, and their indexes
+  V0002__scheduled_tasks.sql            # only if you run distributed jobs or in-process handlers
+  V0003__wallets.sql                    # your domain tables
 ```
 
-Shards of one application share its name; a shard on a server of its own has its own copy. See
-[Naming the schema](tables/events.md#naming-the-schema), which also shows how to move an
-existing log.
+The migrations run on your database's connection, so the login needs the right to create
+`wallet_eventlog` and to use it. Root has it. Any other login needs one grant, given once by root,
+and the grant works even before the database exists:
+
+```sql
+GRANT ALL PRIVILEGES ON wallet_eventlog.* TO 'wallet'@'%';
+```
+
+**Why a name of its own.** Left out, the name is `eventlog`, and two applications on one server
+that both keep it write into the same two tables: the fan-out job picks undelivered rows by event
+type alone, and the `namespace` doesn't keep them apart, so where two applications use the same
+event name, each one's handlers also get the other's events. A separate application database
+doesn't help, because the event tables' database is the server's. Shards of one application share
+its name; a shard on a server of its own has its own copy. The rule for the name is under
+[Naming the schema](tables/events.md#naming-the-schema).
 
 ## MariaDB-specific gotchas
 

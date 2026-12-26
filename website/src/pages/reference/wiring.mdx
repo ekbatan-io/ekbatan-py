@@ -329,6 +329,11 @@ files through yoyo, used as a **library**: there is no yoyo config file and no c
 config file that has to be found is one that goes missing in the one environment you did not
 test.
 
+The migrations include the framework's two event tables, in the schema the layout names -
+`eventlog` unless `eventlog-schema` says otherwise. On MySQL and MariaDB that schema is a
+database shared by the whole server, so name it after the service, such as `wallet_eventlog`, in
+the layout and in the migrations alike: [Naming the schema](/reference/tables/events/#naming-the-schema).
+
 It refuses to run if an applied migration has since been edited, renamed or deleted, or if a new
 one is older than one already applied. It is safe to start several copies of the service at
 once: each database is locked while it is migrated, so one process migrates and the rest wait. See [Migrations](/reference/migrations/).

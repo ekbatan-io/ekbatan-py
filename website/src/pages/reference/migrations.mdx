@@ -175,8 +175,12 @@ The output puts the event tables where the framework reads them:
 
 - **PostgreSQL:** it starts with `CREATE SCHEMA IF NOT EXISTS eventlog;` and puts the two event
   tables in that schema.
-- **MySQL and MariaDB:** it starts with `CREATE DATABASE IF NOT EXISTS eventlog;`. Save that line
-  as a file of its own, `V0000`, before the tables. The tables go in that database.
+- **MySQL and MariaDB:** declare the two tables under your service's name -
+  `outbox_table(metadata, schema="wallet_eventlog")`, and the same for `notifications_table` -
+  because the database they go in is shared by every database on the server. It starts with
+  `CREATE DATABASE IF NOT EXISTS wallet_eventlog;`. Save that line as a file of its own, `V0000`,
+  before the tables. The tables go in that database, and the layout names it with
+  `eventlog-schema: wallet_eventlog`.
 - **SQLite:** it writes them into the database file itself.
 
 Tables declared under [another name](/reference/tables/events/#naming-the-schema), with

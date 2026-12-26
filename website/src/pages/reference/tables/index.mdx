@@ -74,12 +74,12 @@ when you set one. By default:
 | MySQL, MariaDB | `eventlog.events`, `eventlog.event_notifications` - a database of their own, shared by the server |
 | SQLite | `events`, `event_notifications` - in the file |
 
-On MySQL and MariaDB a schema *is* a database, so `eventlog` is a database of its own, beside
-yours. Your first migration creates it with `CREATE DATABASE IF NOT EXISTS eventlog;`, and the
-login needs the right to create it and to use it. It is shared by every database on the server,
-so a separate application database is not enough: **give every application on a server its own
-name**, such as `wallet_eventlog`. Shards of one application share its name; a shard on a server
-of its own has its own copy.
+On MySQL and MariaDB a schema *is* a database, so the two event tables go in a database of their
+own, beside yours, that belongs to the whole server: every database on it shares it. So name it
+after your application, such as `wallet_eventlog` - as the MySQL and MariaDB examples do. Your
+first migration creates it with `CREATE DATABASE IF NOT EXISTS wallet_eventlog;`, and the login
+needs the right to create it and to use it. Shards of one application share its name; a shard
+on a server of its own has its own copy.
 
 SQLite has no schemas, and the `eventlog-schema` setting has no effect there. Every data
 source maps `eventlog` onto the database file, and so
@@ -128,8 +128,7 @@ RENAME TABLE events TO eventlog.events, event_notifications TO eventlog.event_no
 
 Nothing to move on SQLite.
 
-To move them from `eventlog` to a name of your own, see
-[Moving an existing log to a new name](/reference/tables/events/#moving-an-existing-log-to-a-new-name).
+To rename it later, see [Renaming it later](/reference/tables/events/#renaming-it-later).
 
 ## See also
 

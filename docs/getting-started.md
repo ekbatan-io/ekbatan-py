@@ -115,6 +115,31 @@ Every example in [`ekbatan-py-examples/`](../ekbatan-py-examples) carries one of
 The complete one for a new project - the builders too, and a run and a test target - is on the
 website's *Complete project setup* page.
 
+## The event tables
+
+Every action writes its events into two tables of the framework's, `events` and
+`event_notifications`. Your own migrations create them: copy `V0001__eventlog.sql` from the
+example for your database in [`ekbatan-py-examples/`](../ekbatan-py-examples). They go in a schema
+of their own, `eventlog` unless you choose another name:
+
+- **PostgreSQL:** keep `eventlog`. Each database has its own, so another service with its own
+  database never sees these tables.
+- **MySQL and MariaDB:** a schema there is a database of its own on the server, shared by every
+  database on it. Name it after your service - `CREATE DATABASE IF NOT EXISTS wallet_eventlog;`
+  first, then the tables in it - and give the layout the same name:
+
+  ```yaml
+  ekbatan:
+    sharding:
+      eventlog-schema: wallet_eventlog
+  ```
+
+  The MySQL and MariaDB examples do exactly this.
+- **SQLite:** nothing to name. The tables are plain `events` and `event_notifications` in the
+  file.
+
+The rule for the name: [Naming the schema](database/tables/events.md#naming-the-schema).
+
 ## Your first action, end to end
 
 The framework comes in two modes: the sync API, and `ekbatan.aio`, where every database call is
