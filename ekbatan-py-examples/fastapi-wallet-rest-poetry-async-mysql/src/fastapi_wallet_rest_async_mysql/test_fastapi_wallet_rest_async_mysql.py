@@ -212,13 +212,13 @@ def test_the_events_go_to_the_database_ekbatan_yaml_names(client: TestClient) ->
                 text("SELECT event_type FROM wallet_eventlog.events WHERE model_id = :id"),
                 {"id": str(wallet_id)},
             )
-            eventlog = await connection.execute(
+            schemata = await connection.execute(
                 text(
                     "SELECT COUNT(*) FROM information_schema.schemata"
                     " WHERE schema_name = 'eventlog'"
                 )
             )
-            return list(types.scalars().all()), eventlog.scalar()
+            return list(types.scalars().all()), schemata.scalar()
 
     event_types, eventlog_databases = on_the_app_loop(client, look)
     assert "WalletMoneyDepositedEvent" in event_types
