@@ -99,6 +99,11 @@ class Example:
     #: Two shards, global and Mexico, each on a server of its own - Java's layout for every
     #: example but the saga.
     two_shards: bool = True
+    #: Where the migrations put the two event tables, when not `eventlog`. On MySQL and MariaDB
+    #: that is a database of its own on the server, shared by every database there, so those
+    #: examples name it after the service - as their `ekbatan.yaml` does - and schemagen reads
+    #: the tables from it.
+    eventlog_schema: str | None = None
 
     def directory(self, build: str) -> Path:
         parts = [self.app, build, *([self.variant] if self.variant else []), self.db]
@@ -126,6 +131,7 @@ MATRIX = (
         image="mysql:8.4",
         containers="mysql",
         forced=(UUID_IDS, *WALLET_FORCED),
+        eventlog_schema="wallet_eventlog",
     ),
     Example(
         "fastapi-wallet-rest",
@@ -136,6 +142,7 @@ MATRIX = (
         image="mariadb:11.4",
         containers="mysql",
         forced=(UUID_IDS, *WALLET_FORCED),
+        eventlog_schema="wallet_eventlog",
     ),
     Example(
         "fastapi-wallet-rest",
@@ -171,6 +178,7 @@ MATRIX = (
         image="mariadb:11.4",
         containers="mysql",
         forced=(UUID_IDS, *WALLET_FORCED),
+        eventlog_schema="wallet_eventlog",
     ),
     Example(
         "fastapi-wallet-rest",
@@ -182,6 +190,7 @@ MATRIX = (
         image="mysql:8.4",
         containers="mysql",
         forced=(UUID_IDS, *WALLET_FORCED),
+        eventlog_schema="wallet_eventlog",
     ),
     Example(
         "fastapi-wallet-saga",
@@ -276,7 +285,10 @@ def schemagen(e: Example) -> str:
         "[tool.ekbatan.schemagen]\n"
         f'migrations = "src/{e.package}/migrations"\n'
         f'out = "src/{e.package}/schema.py"\n'
-        f'image = "{e.image}"\n\n' + "".join(f.toml(e.package) for f in e.forced)
+        f'image = "{e.image}"\n'
+        + (f'eventlog-schema = "{e.eventlog_schema}"\n' if e.eventlog_schema else "")
+        + "\n"
+        + "".join(f.toml(e.package) for f in e.forced)
     )
 
 

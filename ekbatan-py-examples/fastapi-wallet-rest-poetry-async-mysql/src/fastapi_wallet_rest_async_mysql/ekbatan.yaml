@@ -8,6 +8,10 @@
 ekbatan:
   namespace: example.wallet
   sharding:
+    # The database the framework's two event tables go in. On MySQL it sits on the server beside
+    # `wallet`, shared by every database there, so it is named after the service: another
+    # service on the same server names its own. V0000 creates it.
+    eventlogSchema: wallet_eventlog
     defaultShard:
       group: 0
       member: 0

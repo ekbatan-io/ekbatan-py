@@ -22,6 +22,7 @@ fastapi_wallet_rest_mysql = ["ekbatan.yaml", "migrations/*.sql"]
 migrations = "src/fastapi_wallet_rest_mysql/migrations"
 out = "src/fastapi_wallet_rest_mysql/schema.py"
 image = "mysql:8.4"
+eventlog-schema = "wallet_eventlog"
 
 # A uuid is stored as CHAR(36) here, like any text, so say which columns hold one: the ids.
 [[tool.ekbatan.schemagen.forced-types]]

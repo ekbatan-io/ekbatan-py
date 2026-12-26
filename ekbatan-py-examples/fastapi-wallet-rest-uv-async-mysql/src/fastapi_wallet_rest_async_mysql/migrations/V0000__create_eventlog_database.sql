@@ -1,5 +1,7 @@
--- MySQL has no schemas inside a database: a schema *is* a database. So `eventlog`, where the
--- framework keeps its two event tables, is a database of its own beside this one - one per
--- server, shared by every database on it. Created from this database's connection, so its login
--- needs the right to create a database and to use it: root here, in compose.yaml and the tests.
-CREATE DATABASE IF NOT EXISTS eventlog;
+-- MySQL has no schemas inside a database: a schema *is* a database. So the framework's two
+-- event tables go in a database of their own beside this one, on a server every database there
+-- shares. It is named after the service, `wallet_eventlog`, the name ekbatan.yaml gives
+-- (eventlogSchema), so another service on the same server keeps its events apart. Created from
+-- this database's connection, so its login needs the right to create a database and to use it:
+-- root here, in compose.yaml and the tests.
+CREATE DATABASE IF NOT EXISTS wallet_eventlog;

@@ -65,13 +65,15 @@ fan-out and dispatch jobs it runs - stays on threads, through a sync registry ov
 `jobsConfig`. The urls name the sync driver; the async side reads the same urls and connects
 through the database's async default.
 
-## The `eventlog` database
+## The `wallet_eventlog` database
 
 On MySQL a schema *is* a database, so the framework's two event tables live in a database of
-their own, `eventlog`, beside `wallet` - one per server, shared by every database on it.
-`V0000__create_eventlog_database.sql` creates it, from this database's connection, so the login
-needs the right to create a database and use it: root here, in `compose.yaml` and the tests.
-Each shard is its own server, so each has its own `eventlog`.
+their own beside `wallet`, on a server every database there shares. So it is named after the
+service, `wallet_eventlog` - `eventlogSchema` in `ekbatan.yaml` - and another service on the same
+server names its own. `V0000__create_eventlog_database.sql` creates it, from this database's
+connection, so the login needs the right to create a database and use it: root here, in
+`compose.yaml` and the tests. Each shard is its own server, so each has its own
+`wallet_eventlog`.
 
 ## How the schema gets there
 

@@ -5,8 +5,9 @@ shard and the Mexico shard, as the service runs in production.
 
 It asks what the Java example's test asks: each wallet lands on the shard its country names, a
 deposit's event reaches the handler and leaves a notification, closing a wallet closes it, and
-the driver settings in `ekbatan.yaml` reach the database. Two checks are its own: no object of the
-service shows the database password, and the migration files pass the checks a deploy runs.
+the driver settings in `ekbatan.yaml` reach the database. Three checks are its own: the events go to
+the database `ekbatan.yaml` names, no object of the service shows the database password, and the
+migration files pass the checks a deploy runs.
 
 The app runs on the loop `TestClient` starts; a test that reaches past HTTP into the service
 awaits on that same loop, through `client.portal`.
@@ -48,7 +49,7 @@ EXPECTED = 10
 def databases() -> Iterator[dict[str, str]]:
     """Two servers, one per shard, and what fills `ekbatan.yaml`'s placeholders from them."""
     # `dialect=` is the *driver* only - testcontainers prefixes `mysql+` itself. `username="root"`
-    # because the migrations create the `eventlog` database beside this one.
+    # because the migrations create the `wallet_eventlog` database beside this one.
     with (
         MySqlContainer(
             "mysql:8.4", dialect="pymysql", username="root", password=SECRET, dbname="wallet"
@@ -194,6 +195,34 @@ def test_driver_settings_from_the_configuration_reach_the_database(client: TestC
 
     for shard in (GLOBAL_SHARD, MEXICO_SHARD):
         assert on_the_app_loop(client, partial(setting, shard)) == EXPECTED, shard
+
+
+def test_the_events_go_to_the_database_ekbatan_yaml_names(client: TestClient) -> None:
+    """`ekbatan.yaml` names the event tables' database, `wallet_eventlog`: on MySQL it sits on the
+    server beside `wallet`, shared by every database there, so each service names its own. A
+    deposit's event lands in it, and the server has no `eventlog` database at all."""
+    wallet_id = UUID(create_wallet(client, "US", "USD", "0.00")["id"])
+    assert deposit(client, wallet_id, "1.00", "bob@example.com").status_code == 200
+    database_registry = service_of(client).database_registry
+    assert database_registry.eventlog_schema == "wallet_eventlog"
+
+    async def look() -> tuple[list[str], Any]:
+        async with database_registry.manager(GLOBAL_SHARD).connection() as connection:
+            types = await connection.execute(
+                text("SELECT event_type FROM wallet_eventlog.events WHERE model_id = :id"),
+                {"id": str(wallet_id)},
+            )
+            eventlog = await connection.execute(
+                text(
+                    "SELECT COUNT(*) FROM information_schema.schemata"
+                    " WHERE schema_name = 'eventlog'"
+                )
+            )
+            return list(types.scalars().all()), eventlog.scalar()
+
+    event_types, eventlog_databases = on_the_app_loop(client, look)
+    assert "WalletMoneyDepositedEvent" in event_types
+    assert eventlog_databases == 0
 
 
 def test_no_service_object_shows_the_password(
