@@ -75,10 +75,12 @@ every dialect, column by column.
 
 Nothing passes the table to the framework: the executor's default event writer names it itself,
 and so do the event jobs that read it. It is `eventlog.events` - in a schema of its own in each
-database on PostgreSQL, in a database of its own, one per server, on MySQL and MariaDB - and plain
-`events` in the file on SQLite; see
-[Schema vs database](../database/multi-database.md#schema-vs-database) for why. The generated
-schema module declares the same table as `EVENTS`, so a test can read it back.
+database on PostgreSQL, in a database of its own, shared by the whole server, on MySQL and
+MariaDB - and plain `events` in the file on SQLite; see
+[Schema vs database](../database/multi-database.md#schema-vs-database) for why. The layout can
+name another schema in place of `eventlog`, and on MySQL and MariaDB every application on a
+server should: see [Naming the schema](../database/tables/events.md#naming-the-schema). The
+generated schema module declares the same table as `EVENTS`, so a test can read it back.
 
 ## The table's columns
 

@@ -283,9 +283,11 @@ Capture only the outbox:
 ```
 
 `table.include.list` names `eventlog.events`: the framework keeps its event tables in `eventlog`,
-a schema of its own on PostgreSQL and a database of its own on MySQL and MariaDB. On MySQL and
-MariaDB that one database serves the whole server, so the connector sees the events of every
-database on it.
+a schema of its own on PostgreSQL and a database of its own on MySQL and MariaDB. If your layout
+[names another schema](/reference/tables/events/#naming-the-schema), name it here too:
+`orders_eventlog.events`. On MySQL and MariaDB one `eventlog` database serves the whole server,
+so the connector sees the events of every service on it that keeps the default: give each
+service its own name, and each connector the one it reads.
 
 The transform **drops updates** - such as the in-process path marking a row `delivered` - and
 **skips the row an action writes when it emits no event** (`event_type` is null). It encodes

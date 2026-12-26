@@ -179,6 +179,9 @@ The output puts the event tables where the framework reads them:
   as a file of its own, `V0000`, before the tables. The tables go in that database.
 - **SQLite:** it writes them into the database file itself.
 
+Tables declared under [another name](/reference/tables/events/#naming-the-schema), with
+`outbox_table(metadata, schema=...)`, go under that name, and the `CREATE` names it too.
+
 It declares no indexes on the two event tables: add the ones you need, as the examples do - see
 [the `events` table](/reference/tables/events/#indexes).
 
@@ -194,8 +197,9 @@ migrate_registry(registry, metadata)     # create_all, every shard
 ```
 
 For a throwaway database in a test, and not for anything you will have to change later. It puts
-the event tables where the framework reads them, creating `eventlog` first: the schema on
-PostgreSQL, the database on MySQL and MariaDB.
+the event tables where they are declared, creating their schema first - `eventlog`, or the name
+given to `outbox_table(metadata, schema=...)`: the schema on PostgreSQL, the database on MySQL
+and MariaDB.
 
 ## Writing migrations by hand
 

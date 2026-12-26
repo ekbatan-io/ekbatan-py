@@ -87,6 +87,9 @@ and room for any others you need:
 Spell the two reserved names exactly as shown. A group needs a `name`. A member's `name` is
 optional; it labels the member's spans and log lines.
 
+The layout also names the schema of the two event tables, `eventlog_schema`: one name for every
+shard, `eventlog` when left out - see [Naming the schema](tables/events.md#naming-the-schema).
+
 `DataSourceConfig` is one connection pool:
 
 | | default | |

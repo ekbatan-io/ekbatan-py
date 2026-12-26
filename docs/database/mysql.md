@@ -46,11 +46,30 @@ the grant works even before the database exists:
 GRANT ALL PRIVILEGES ON eventlog.* TO 'wallet'@'%';
 ```
 
-There is one `eventlog` per server, shared by every database on it. Two shards, or two
-applications, on one server write into the same two tables. That has a catch: the fan-out job
-picks undelivered rows by event type alone, so if two applications on one server use the same
-event name, each one's handlers also get the other's events. A shard or an application on a
-server of its own has its own `eventlog`.
+**Give every application on a server its own name for `eventlog`.** `eventlog` is shared by
+every database on the server, so a separate application database is not enough: two
+applications that keep the default write into the same two tables. The fan-out job picks
+undelivered rows by event type alone, and the `namespace` doesn't keep them apart, so where two
+applications use the same event name, each one's handlers also get the other's events. Name one
+per application in the layout:
+
+```yaml
+ekbatan:
+  sharding:
+    eventlog-schema: wallet_eventlog
+```
+
+Then write that name where your migrations say `eventlog`, and grant it to a login other than
+root:
+
+```sql
+CREATE DATABASE IF NOT EXISTS wallet_eventlog;                -- V0000
+GRANT ALL PRIVILEGES ON wallet_eventlog.* TO 'wallet'@'%';    -- once, as root
+```
+
+Shards of one application share its name; a shard on a server of its own has its own copy. See
+[Naming the schema](tables/events.md#naming-the-schema), which also shows how to move an
+existing log.
 
 ## Framework tables
 
@@ -130,9 +149,10 @@ is not free here.
 second: a 250 ms wait is a single try, 500 ms waits one second, 1.5 s waits two.
 [Measured](keyed-locks.md#mysql-rounds-the-wait-to-whole-seconds).
 
-**`eventlog` is a database.** The event tables are in it, one `eventlog` for the whole server (see
-[Migration order](#migration-order)). Hand-written SQL names them `eventlog.events` and
-`eventlog.event_notifications`.
+**`eventlog` is a database.** The event tables are in it, one `eventlog` for the whole server, so
+every application on a server names its own (see [Migration order](#migration-order)).
+Hand-written SQL names them `eventlog.events` and `eventlog.event_notifications`, or the name
+you set.
 
 **One schema change per migration file.** MySQL commits every schema change the moment it runs,
 so if a migration fails after one, that change stays. The migrator records the failure and will

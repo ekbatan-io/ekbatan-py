@@ -7,11 +7,12 @@ lead: "The outbox table. Domain rows and their event rows commit in the same tra
 
 **Needed when:** you use the default persister, which is the normal setup.
 **Written by:** the executor, inside the action's transaction.
-**Built by:** `ekbatan.schema.outbox_table(metadata)`.
-**Where:** `eventlog.events`. On PostgreSQL `eventlog` is a schema in each database; on MySQL and
-MariaDB it is a database of its own, one per server; on SQLite the table is plain `events`, in
-the file. The place is fixed, because the framework names the table itself - see
-[Framework tables](/reference/tables/).
+**Built by:** `ekbatan.schema.outbox_table(metadata)`, given `schema=` under
+[another name](#naming-the-schema).
+**Where:** `eventlog.events`, unless the layout [names another schema](#naming-the-schema). On
+PostgreSQL `eventlog` is a schema in each database; on MySQL and MariaDB it is a database of its
+own, shared by every database on the server; on SQLite the table is plain `events`, in the file.
+The framework names the table itself - see [Framework tables](/reference/tables/).
 
 It is not a `Model` or an `Entity`: it has no version and no soft-delete state. Nothing updates
 a committed event row except the `delivered` flag, and that flag belongs to the consumer.
@@ -79,6 +80,118 @@ CREATE INDEX ix_events_undelivered ON eventlog.events (delivered, event_type, ev
 
 `DATETIME(6)`, not a bare `DATETIME`: MySQL's default silently cuts times to whole seconds, and
 an outbox whose only ordering key is a timestamp orders badly at one-second resolution.
+
+## Naming the schema
+
+The two event tables don't have to live in `eventlog`. Name another schema in the layout, and the
+executor's event writer, the fan-out job and the dispatch job use it, on every shard:
+
+```yaml
+ekbatan:
+  sharding:
+    eventlog-schema: orders_eventlog
+```
+
+In code it is `eventlog_schema` on `ShardingConfig` and its builder, or `with_eventlog_schema` on
+the `DatabaseRegistry` builder. A value set in code after the file is read wins over the file:
+
+```python
+from dataclasses import replace
+
+from ekbatan.config_files import load_sharding_config
+
+layout = replace(load_sharding_config("ekbatan.yaml"), eventlog_schema="orders_eventlog")
+```
+
+- The name is 1 to 63 lowercase letters, digits or underscores, not starting with a digit.
+  Anything else stops startup:
+  `eventlog_schema must be 1 to 63 lowercase letters, digits or underscores, not starting with a digit; got 'Orders'`.
+- Ekbatan creates nothing. Write the name in your own migrations
+  ([below](#writing-the-name-in-your-migrations)), and choose it before the first one runs.
+- A registry built from the layout with `from_config` carries the name. One you build with
+  `DatabaseRegistry.builder()` uses `eventlog` unless you give it the same name:
+  `.with_eventlog_schema(layout.eventlog_schema)`. Every registry over the same databases needs
+  the same name.
+- Only Ekbatan's own reads and writes of its two tables change. Your own SQL that names
+  `eventlog` still means `eventlog`. [schemagen](/reference/schemagen/#settings) reads the two tables
+  from the new name when its own `eventlog-schema` setting says so.
+- On SQLite the setting has no effect: the tables are plain `events` and `event_notifications`
+  in the file.
+
+**On MySQL and MariaDB, give every application on a server its own name.** There `eventlog` is a
+database of its own beside the application databases, so a separate application database is not
+enough: two applications that keep the default share one `eventlog.events` and one
+`eventlog.event_notifications`, and where they use the same event name, each one's jobs take the
+other's events. The `namespace` doesn't keep them apart; the jobs don't read it. Give each
+application its own name, such as `wallet_eventlog` and `orders_eventlog`, and grant its login
+that database. On PostgreSQL `eventlog` is a schema inside each application's own database, so
+applications with databases of their own are already apart; applications that share one
+database each need a name of their own.
+
+### Writing the name in your migrations
+
+Write the name wherever your migrations say `eventlog`:
+
+```sql
+CREATE SCHEMA IF NOT EXISTS orders_eventlog;
+
+CREATE TABLE orders_eventlog.events (
+    -- the columns above
+);
+
+CREATE INDEX ix_events_action_id ON orders_eventlog.events (action_id);
+```
+
+On MySQL and MariaDB the first migration creates the database,
+`CREATE DATABASE IF NOT EXISTS orders_eventlog;`, and a login other than root needs
+`GRANT ALL PRIVILEGES ON orders_eventlog.* TO 'wallet'@'%';`. The same goes for
+[`event_notifications`](/reference/tables/event-notifications/) and its index, and for a streaming connector's
+include lists. `emit_ddl` writes the statements for tables declared under the name, the schema
+or database first:
+
+```python
+from sqlalchemy import MetaData
+
+from ekbatan.migrations import emit_ddl
+from ekbatan.schema import notifications_table, outbox_table
+
+metadata = MetaData()
+outbox_table(metadata, schema="orders_eventlog")
+notifications_table(metadata, schema="orders_eventlog")
+print(emit_ddl(metadata, "postgresql"))  # starts with CREATE SCHEMA IF NOT EXISTS orders_eventlog;
+```
+
+### Moving an existing log to a new name
+
+Changing the setting doesn't move tables that already exist. To move them:
+
+1. Let a streaming connector and the local event handler finish what is waiting. A Debezium
+   topic's name follows the schema: `<prefix>.eventlog.events` becomes
+   `<prefix>.orders_eventlog.events`.
+2. Stop every running copy of the application; a copy left running would go on using `eventlog`
+   after the move.
+3. Move the two tables in a new migration of your own, not by hand, so a database your
+   migrations build later - a new environment, CI, a test - ends up the same. On PostgreSQL:
+   ```sql
+   CREATE SCHEMA IF NOT EXISTS orders_eventlog;
+   ALTER TABLE eventlog.events SET SCHEMA orders_eventlog;
+   ALTER TABLE eventlog.event_notifications SET SCHEMA orders_eventlog;
+   ```
+   On MySQL and MariaDB:
+   ```sql
+   CREATE DATABASE IF NOT EXISTS orders_eventlog;
+   RENAME TABLE eventlog.events TO orders_eventlog.events,
+                eventlog.event_notifications TO orders_eventlog.event_notifications;
+   ```
+   Their rows and indexes move with them, and anything else of yours in `eventlog` stays where it
+   is. `IF NOT EXISTS` is there because MySQL and MariaDB can't roll back a schema change, so the
+   migration can run again after a failed rename, once
+   [repaired](/reference/migrations/#a-migration-that-failed-half-way-repair).
+4. In the same release, set the new name in the config and update the streaming connector's
+   include lists. On MySQL and MariaDB, grant the application's login the new database before the
+   migration runs. Then start the application.
+
+Ekbatan has no tool for this.
 
 ## Why the JSON columns are text on MySQL
 
@@ -161,7 +274,8 @@ Every number reaches a handler and a streaming reader as Ekbatan wrote it, on ev
 If you stream this table with the Debezium transforms from Ekbatan for Java, these are the
 columns they read, and they line up with the Java framework's `events` table. A Java service and
 a Python service never share one table, though. Each keeps its own, and on MySQL and MariaDB,
-where `eventlog` belongs to the whole server, that means a server each. What differs is on
+where `eventlog` belongs to the whole server, that means a [schema name](#naming-the-schema)
+each. What differs is on
 [Running beside a Java service](/reference/beside-java/#the-events-table).
 
 ## Sentinel rows
@@ -243,6 +357,11 @@ only the backlog. Every insert pays to keep the index up to date, on the hot pat
 **The index is yours, not the framework's.** `ekbatan.schema` declares the table's *shape* - the
 columns a CDC connector reads - and nothing about its physical design. So write the index in your
 migration, the way every example here does.
+
+## Nothing deletes old rows
+
+The table grows with every action: nothing in Ekbatan deletes a row, delivered or not. Removing
+delivered rows you no longer need is up to you.
 
 ## See also
 

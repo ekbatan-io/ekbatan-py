@@ -28,8 +28,9 @@ Only two things.
 1. **One database per service.** A Java service and a Python service never share a database:
    not its tables, not its outbox, not its `scheduled_tasks`. Each writes its own `events` table,
    and each table is streamed to the broker on its own. The services meet on the broker. On
-   MySQL and MariaDB that means a server each, because `eventlog` is shared by every database on
-   a server.
+   MySQL and MariaDB that also means an `eventlog` name each, because `eventlog` is shared by
+   every database on a server: set `eventlog-schema` in each service, such as `wallet_eventlog`
+   in one and `orders_eventlog` in the other. Both frameworks read that key.
 2. **The namespace.** Each service has its own, so a consumer can tell whose event it is reading.
 
 ## The `events` table
@@ -43,7 +44,7 @@ they expect. They are - the two tables were created side by side and compared:
 | PostgreSQL types | **yes** |
 | MySQL types | **yes** (see below) |
 | MariaDB `id`, `action_id` | **no**: `UUID` in Java, `CHAR(36)` here - the text a consumer reads is the same |
-| schema | **yes**: both are `eventlog.events` - a schema in each database on PostgreSQL, a database of its own on the server on MySQL and MariaDB |
+| schema | **yes**: both are `eventlog.events` - a schema in each database on PostgreSQL, a database of its own on the server on MySQL and MariaDB - and both take another name from `eventlog-schema` |
 | index names | **no**: `idx_events_action_id` in Java, `ix_events_action_id` here - only a name |
 
 **On MySQL** the Java migration adds `CHARACTER SET ascii` to the uuid columns. That makes the

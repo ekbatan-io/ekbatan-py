@@ -807,7 +807,8 @@ where the framework keeps `events` and `event_notifications`, is a database of i
 the right to create a database and to use it - root here (step 2).
 
 There is one `eventlog` per server, shared by every database on it: two shards, or two services,
-on one server write into the same two tables.
+on one server write into the same two tables. A second service on this server names its own,
+with `eventlog-schema` - see [Naming the schema](/reference/tables/events/#naming-the-schema).
 
 </div>
 

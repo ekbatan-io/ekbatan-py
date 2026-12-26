@@ -160,7 +160,10 @@ have done for you.
 
 ## 1. Settings
 
-The Ekbatan settings live in `ekbatan.yaml` - see [Config files](database/config-files.md):
+The Ekbatan settings live in `ekbatan.yaml` - see [Config files](database/config-files.md). The
+file holds this one application, and so does the process: a second application runs in a process
+of its own, with its own file
+([One application per process](database/config-files.md#one-application-per-process)).
 
 **Sync**
 
@@ -328,6 +331,7 @@ registry = AsyncDatabaseRegistry.from_config(layout)
 events_registry = (
     DatabaseRegistry.builder()
     .with_default_database(TransactionManager(layout.default_shard, jobs_data_source))
+    .with_eventlog_schema(layout.eventlog_schema)
     .build()
 )
 ```
@@ -339,7 +343,9 @@ reads the url only to know which database to reach, and connects through its asy
 
 The async block also builds `events_registry`, a small sync registry on the jobs pool. The parts
 that poll the database (the job scheduler, fan-out and dispatch) are sync in both modes, so they
-use it.
+use it. A registry built with `builder()` rather than from the layout is given the layout's
+`eventlog_schema`, so it reads and writes the same event tables
+([Naming the schema](database/tables/events.md#naming-the-schema)).
 
 ## 5. Repositories
 
@@ -428,6 +434,7 @@ handler_loop = HandlerLoop()
 handler_registry = (
     AsyncDatabaseRegistry.builder()
     .with_default_database(AsyncTransactionManager(layout.default_shard, handler_data_source))
+    .with_eventlog_schema(layout.eventlog_schema)
     .build()
 )
 handler_wallet_repository = WalletRepository(handler_registry, clock=clock)

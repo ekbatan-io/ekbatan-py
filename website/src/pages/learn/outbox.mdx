@@ -78,8 +78,10 @@ An action that emits no events still writes **one row**, with the model and even
 The action happened, and that is a fact worth keeping. A consumer skips those rows by checking
 `event_type IS NULL`.
 
-The table is `eventlog.events`, and you never write to it yourself. You do not need its exact
-columns to use it; [`events`](/reference/tables/events/) has them, for every database.
+The table is `eventlog.events`, unless your layout
+[names another schema](/reference/tables/events/#naming-the-schema), and you never write to it
+yourself. You do not need its exact columns to use it; [`events`](/reference/tables/events/) has
+them, for every database.
 
 ## What happens after commit
 

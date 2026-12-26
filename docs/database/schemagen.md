@@ -102,6 +102,7 @@ wins over the file. Paths in the file are relative to the file.
 | `includes` | `--include` | `".*"` | tables to generate |
 | `excludes` | `--exclude` | none | tables to leave out |
 | `views` | `--no-views` | `true` | generate the views |
+| `eventlog-schema` | `--eventlog-schema` | `eventlog` | where your migrations put the two event tables |
 | `default-forced-types` | `--no-default-forced-types` | `true` | the built-in forced types |
 | `forced-types` | - | `[]` | your forced types |
 | - | `--config` | `./pyproject.toml` | another TOML file |
@@ -824,7 +825,10 @@ differ from a helper, a note says how.
 
 The two event tables are read from `eventlog`: the schema on PostgreSQL, the database on MySQL and
 MariaDB. Only those two tables are read from there, unless `schemas` names `eventlog`. They are
-still exported as `EVENTS` and `EVENT_NOTIFICATIONS`.
+still exported as `EVENTS` and `EVENT_NOTIFICATIONS`. If your migrations put them under
+[another name](tables/events.md#naming-the-schema), give schemagen the same name with
+`eventlog-schema`: they are read from there, and written as
+`outbox_table(metadata, schema="orders_eventlog")`.
 
 Each gets its record like any table - `EventsRecord`, `EventNotificationsRecord`,
 `ScheduledTasksRecord` - typed from the helper's columns. `excludes = "scheduled_tasks"` leaves

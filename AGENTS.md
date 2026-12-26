@@ -469,6 +469,9 @@ Each of these was a real bug in the tests, found by running:
   `AsyncConnection.execute`. `monkeypatch` gets this right.
 - **SQLAlchemy's pool `checkout` event fires after the pre-ping**, so counting checkouts does not
   show two fast reads overlapping. Slow the statement down and count what runs at once.
+- **A `MODES` module swaps names by value.** In async mode `modes.rebind` puts the async twins in
+  place of `DatabaseRegistry`, `create_engine` and `event`, so a sync registry inside such a
+  module is built through its module: `ekbatan.persistence.DatabaseRegistry`.
 
 ### Prove a test can fail
 
@@ -607,6 +610,9 @@ depends only on the migrations) imports quietly without what the code now expect
    everyone.
 5. Record any new divergence in `DIVERGENCE.md`, and anything that is a step *backwards* from
    Java in `docs/SHORTCOMINGS.md`.
+6. **Take the two event tables from the registry** (`_event_tables`), never from
+   `ekbatan.schema`'s module tables: the layout may name another schema (`eventlog_schema`), and
+   on SQLite the plain tables are used whatever it says.
 
 ## Working in the Java repository
 

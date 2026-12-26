@@ -461,6 +461,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     jobs_registry = (
         DatabaseRegistry.builder()
         .with_default_database(TransactionManager(layout.default_shard, jobs_data_source))
+        .with_eventlog_schema(layout.eventlog_schema)
         .build()
     )
     jobs = (
@@ -1106,6 +1107,7 @@ def main() -> None:
     jobs_registry = (
         DatabaseRegistry.builder()
         .with_default_database(TransactionManager(layout.default_shard, jobs_data_source))
+        .with_eventlog_schema(layout.eventlog_schema)
         .build()
     )
     jobs = (

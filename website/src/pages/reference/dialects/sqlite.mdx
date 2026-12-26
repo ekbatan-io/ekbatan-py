@@ -58,7 +58,7 @@ Nothing to set up first. SQLite has one namespace per file: no `CREATE SCHEMA`, 
 and no user to grant anything to. `ATTACH` is the nearest thing to a second schema, and it works
 per connection rather than per database, so leave every table name unqualified. The framework's
 two event tables are plain `events` and `event_notifications` here: ekbatan maps its `eventlog`
-onto the file by itself.
+onto the file by itself, and the `eventlog-schema` setting has no effect.
 
 ```
 migrations/

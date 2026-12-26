@@ -59,24 +59,28 @@ EVENT_NOTIFICATIONS = notifications_table(metadata)
 SCHEDULED_TASKS = scheduled_tasks_table(metadata)
 ```
 
-**The two event tables have fixed names, in a fixed place.** You never pass them to the
-framework: the executor's default event writer, the fan-out job and the dispatch job name them
-themselves. So `outbox_table()` and `notifications_table()` take no name and no schema. They
-describe exactly the tables the framework uses:
+**The two event tables have fixed names, in `eventlog` unless you name another schema.** You
+never pass them to the framework: the executor's default event writer, the fan-out job and the
+dispatch job name them themselves, in the schema the layout names with `eventlog-schema` - see
+[Naming the schema](tables/events.md#naming-the-schema). `outbox_table()` and
+`notifications_table()` describe exactly those tables; give them the same name with `schema=`
+when you set one. By default:
 
 | database | the two event tables |
 | --- | --- |
 | PostgreSQL | `eventlog.events`, `eventlog.event_notifications` - a schema of their own, in each database |
-| MySQL, MariaDB | `eventlog.events`, `eventlog.event_notifications` - a database of their own, one per server |
+| MySQL, MariaDB | `eventlog.events`, `eventlog.event_notifications` - a database of their own, shared by the server |
 | SQLite | `events`, `event_notifications` - in the file |
 
 On MySQL and MariaDB a schema *is* a database, so `eventlog` is a database of its own, beside
 yours. Your first migration creates it with `CREATE DATABASE IF NOT EXISTS eventlog;`, and the
-login needs the right to create it and to use it. There is one `eventlog` per server, shared by
-every database on it: two shards, or two applications, on one server write into the same two
-tables. A shard on a server of its own has its own `eventlog`.
+login needs the right to create it and to use it. It is shared by every database on the server,
+so a separate application database is not enough: **give every application on a server its own
+name**, such as `wallet_eventlog`. Shards of one application share its name; a shard on a server
+of its own has its own copy.
 
-SQLite has no schemas. There, every data source maps `eventlog` onto the database file, and so
+SQLite has no schemas, and the `eventlog-schema` setting has no effect there. Every data
+source maps `eventlog` onto the database file, and so
 does a connection you open from its `sqlalchemy_engine`. An engine you build yourself with
 SQLAlchemy needs the same mapping before you read these tables through it:
 
@@ -93,8 +97,8 @@ and [schemagen](schemagen.md). If you use `create_all` instead, it makes `eventl
 before the two tables: the schema on PostgreSQL, the database on MySQL and MariaDB.
 
 In a sharded application every shard gets its own copy of all three tables. The exception is
-MySQL and MariaDB, where shards on one server share its `eventlog`. `migrate()` applies the same
-migration files to each shard.
+MySQL and MariaDB, where shards on one server share its `eventlog`, or the name you set.
+`migrate()` applies the same migration files to each shard.
 
 If an existing database keeps the two event tables somewhere else, move them in your next
 migration, as below.
@@ -121,6 +125,9 @@ RENAME TABLE events TO eventlog.events, event_notifications TO eventlog.event_no
 ```
 
 Nothing to move on SQLite.
+
+To move them from `eventlog` to a name of your own, see
+[Moving an existing log to a new name](tables/events.md#moving-an-existing-log-to-a-new-name).
 
 ## See also
 

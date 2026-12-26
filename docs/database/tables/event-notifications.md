@@ -6,11 +6,13 @@ two rows, with the same `event_id` and different `handler_name`.
 
 **Needed when:** you handle events in-process.
 **Written by:** the fan-out job creates rows; the dispatch job updates them.
-**Built by:** `ekbatan.schema.notifications_table(metadata)`.
-**Where:** `eventlog.event_notifications`. On PostgreSQL `eventlog` is a schema in each database;
-on MySQL and MariaDB it is a database of its own, one per server; on SQLite the table is plain
-`event_notifications`, in the file. The place is fixed, because the framework names the table
-itself - see [Framework tables](../tables.md).
+**Built by:** `ekbatan.schema.notifications_table(metadata)`, given `schema=` under another
+name.
+**Where:** `eventlog.event_notifications`, unless the layout names another schema - see
+[Naming the schema](events.md#naming-the-schema), which goes for both tables. On PostgreSQL
+`eventlog` is a schema in each database; on MySQL and MariaDB it is a database of its own, shared
+by every database on the server; on SQLite the table is plain `event_notifications`, in the file.
+The framework names the table itself - see [Framework tables](../tables.md).
 
 Like `events`, it is a plain row shape, not a `Model` or an `Entity`. The dispatch job updates
 its rows directly as delivery state changes.
@@ -186,8 +188,8 @@ The difference is in the indexes.
 
 **The due index is partial on PostgreSQL**: `(next_retry_at) WHERE state IN ('PENDING',
 'FAILED')`. On MySQL and MariaDB, which have no partial indexes, it is `(state, next_retry_at)`.
-`SUCCEEDED` and `EXPIRED` rows stay for the retention window and are never selected, so on
-PostgreSQL they stay out of the index entirely.
+`SUCCEEDED` and `EXPIRED` rows are never selected again, so on PostgreSQL they stay out of the
+index entirely.
 
 It comes from your migration, not from `ekbatan.schema`, for the reason given on
 [`events`](events.md#the-undelivered-index-and-what-it-costs): the framework declares the table's shape and nothing about its physical
@@ -195,6 +197,12 @@ design.
 
 **`attempts` has no default in the database.** The framework always writes the column. If you
 insert rows by hand, give it a value: `0` for a row nobody has tried yet.
+
+## Nothing deletes old rows
+
+A row stays after it reaches `SUCCEEDED` or `EXPIRED`: nothing in Ekbatan deletes it. The
+retention window only decides when a failing row is given up on. Removing finished rows you no
+longer need is up to you.
 
 ## See also
 

@@ -115,6 +115,7 @@ handler_registry = (                                                  # the hand
     AsyncDatabaseRegistry.builder()
     .with_default_database(AsyncTransactionManager(
         layout.default_shard, AsyncDataSource.from_config(member.config_for("handlersConfig"))))
+    .with_eventlog_schema(layout.eventlog_schema)
     .build()
 )
 
@@ -123,6 +124,7 @@ jobs_data_source = DataSource.from_config(member.config_for("jobsConfig"))
 events_registry = (
     DatabaseRegistry.builder()
     .with_default_database(TransactionManager(layout.default_shard, jobs_data_source))
+    .with_eventlog_schema(layout.eventlog_schema)
     .build()
 )
 ```

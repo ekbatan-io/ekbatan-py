@@ -80,6 +80,9 @@ ekbatan:
   also be snake_case, as they are named in code: `pool_size`.
 - `data-source-properties` holds extra settings for the database driver, here PostgreSQL's
   `sslmode`. Its names are the driver's own, and are kept exactly as written.
+- `eventlog-schema`, beside `default-shard`, names the schema of the two event tables, `eventlog`
+  when left out. On MySQL and MariaDB every application on a server needs its own; see
+  [Naming the schema](/reference/tables/events/#naming-the-schema).
 - Anything outside `ekbatan.sharding` is left alone, so the file can hold your own settings too.
   A key under it that means nothing is refused, and the error gives its path.
 
@@ -214,6 +217,14 @@ ekbatan:
   outside `ekbatan` are left alone, so the file can hold the application's own settings too.
 - Every example in `ekbatan-py-examples` reads its settings this way, from an `ekbatan.yaml` beside
   its `app.py`.
+
+### One application per process
+
+A config file holds one `ekbatan` section, for one Ekbatan application: one namespace, one
+layout, one set of jobs. Several applications can't be nested in one file, and a process runs
+one of them. A second application runs in a process of its own and reads its own file. Modules
+that share one database and one namespace are one application, wired once. Nothing checks this;
+it is how the parts are meant to fit together.
 
 ## Environment variables
 

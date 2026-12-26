@@ -1986,3 +1986,29 @@ calls the ledger left to each port:
    with its own line.
 7. **A call that cannot even start within its limit is given up on too.** It cannot happen with
    the pool sized to the batch; the check is there so the batch never waits without end.
+
+## The event tables' schema (EKB-0639-)
+
+Built to the cross-port ledger in ekbatan-rs (`docs/EVENTLOG-SCHEMA-LEDGER.md`): `eventlog-schema`
+under `ekbatan.sharding`, `ShardingConfig.eventlog_schema`, the registry's `eventlog_schema` and
+its builder's `with_eventlog_schema`, the ledger's rule and message; no migration placeholders,
+the migration tool untouched, no effect on SQLite. The calls the ledger left to this port:
+
+1. **The tables come from the registry, one `Table` pair per name**, cached
+   (`schema._event_tables`). An engine-wide `schema_translate_map` would have been shorter, but
+   it would also move an application's own tables in a schema called `eventlog`.
+2. **`None` means the default** in `ShardingConfig`, its builder and the registry builder. A
+   config file's empty value is refused ("needs a value"), as for every other key.
+3. **schemagen got its own `eventlog-schema` setting and `--eventlog-schema` flag.** It reads the
+   two tables from that name and writes `outbox_table(metadata, schema="...")`. Without it, a
+   renamed log leaves the generated `EVENTS` pointing at `eventlog`. Java's generated jOOQ
+   classes keep meaning `eventlog`; this module declares the framework's tables, so it follows.
+4. **`emit_ddl` creates the named schema first** for tables declared with `schema=`, as it does
+   for `eventlog`. `migrate()` and migration files are untouched.
+5. **On SQLite a table declared under another schema is not mapped onto the file.** SQLite keeps
+   the plain tables whatever the setting says, so they are declared with the default there.
+6. **The registry's `eventlog_schema` is read-only**, fixed when the registry is built, like
+   Java's final field.
+7. **Hand-built registries in the examples and docs are given `layout.eventlog_schema`**, so an
+   application that sets the name in its file doesn't leave its handler or jobs registry on
+   `eventlog`.

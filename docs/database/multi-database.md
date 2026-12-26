@@ -262,7 +262,8 @@ called `eventlog`. What a schema is depends on the database.
 **On PostgreSQL** a schema is a namespace **inside** the database you connect to, so the tables
 are `eventlog.events` and `eventlog.event_notifications`. Your first migration creates it with
 `CREATE SCHEMA IF NOT EXISTS eventlog;`, and the connecting user normally has the right to do that.
-Every database - so every shard - has its own.
+Every database - so every shard - has its own. Applications that share one database each need a
+name of their own.
 
 **On MySQL and MariaDB** "schema" and "database" are the same thing. So `eventlog` is a **separate
 database** beside yours, and the tables are `eventlog.events` and `eventlog.event_notifications`
@@ -273,18 +274,21 @@ there too. Two things follow:
    your database's connection, so the login needs the right to create `eventlog` and to use it.
    Root has that right. A login of its own gets it from root, once, with
    `GRANT ALL PRIVILEGES ON eventlog.* TO 'wallet'@'%';`.
-2. There is one `eventlog` for the whole server, shared by every database on it. Two shards, or two
-   applications, on one server write into the same two tables. The
+2. That database is shared by every database on the server: two applications, or two shards, on
+   one server that keep the same name write into the same two tables. The
    [fan-out job](../events/local-event-handler.md) picks rows by event type alone, so where two
-   applications use one event name, each one's handlers get the other's events too. To keep shards
-   apart, give each one a server of its own.
+   applications use one event name, each one's handlers get the other's events too. **Give every
+   application on a server its own name** with `eventlog-schema`, such as `wallet_eventlog` -
+   see [Naming the schema](tables/events.md#naming-the-schema). Shards of one application share
+   its name; to keep shards apart, give each one a server of its own.
 
 **On SQLite**, which has no schemas, the two tables are plain `events` and `event_notifications`
-in the database file. Ekbatan maps `eventlog` onto the file by itself.
+in the database file. Ekbatan maps `eventlog` onto the file by itself, and the `eventlog-schema`
+setting has no effect.
 
-On every database, you never tell the framework where these tables are. The parts that use them -
-the executor's default event writer, the fan-out job and the dispatch job - name them themselves.
-See [Framework tables](tables.md).
+On every database, you never pass these tables to the framework. The parts that use them - the
+executor's default event writer, the fan-out job and the dispatch job - name them themselves, in
+`eventlog` or the schema the layout names. See [Framework tables](tables.md).
 
 ## Partial indexes (PostgreSQL only)
 

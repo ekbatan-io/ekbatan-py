@@ -99,8 +99,10 @@ only in key order are unequal.
 **Schema, not database.** `eventlog` is a schema inside the connected database. Your first
 migration creates it, and no grant is needed: the connecting user normally has the right. Each
 database has its own, so shards that are separate databases on one server never share event
-tables - unlike MySQL and MariaDB, where `eventlog` is a database, one per server. Hand-written
-SQL names the tables `eventlog.events` and `eventlog.event_notifications`.
+tables - unlike MySQL and MariaDB, where `eventlog` is a database shared by the whole server.
+Applications that share one database each need a name of their own, set with `eventlog-schema`
+([Naming the schema](tables/events.md#naming-the-schema)). Hand-written SQL names the tables
+`eventlog.events` and `eventlog.event_notifications`, or the name you set.
 
 **Plain `TIMESTAMP`, never `TIMESTAMPTZ`.** Run the server with `TZ=UTC`, or put each session on
 UTC with `data_source_properties={"options": "-c TimeZone=UTC"}`. See
