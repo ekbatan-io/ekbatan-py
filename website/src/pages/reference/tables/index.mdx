@@ -102,31 +102,8 @@ In a sharded application every shard gets its own copy of all three tables. The 
 MySQL and MariaDB, where shards on one server share its `eventlog`, or the name you set.
 `migrate()` applies the same migration files to each shard.
 
-If an existing database keeps the two event tables somewhere else, move them in your next
-migration, as below.
-
-### Tables already in PostgreSQL's default schema
-
-A PostgreSQL database that has the two event tables in its default schema moves them into
-`eventlog`. Rows, keys and indexes go with each table:
-
-```sql
-CREATE SCHEMA IF NOT EXISTS eventlog;
-ALTER TABLE events SET SCHEMA eventlog;
-ALTER TABLE event_notifications SET SCHEMA eventlog;
-```
-
-### Tables already in your own database on MySQL and MariaDB
-
-A MySQL or MariaDB database that has the two event tables beside its own moves them into
-`eventlog`. Rows and indexes go with each table:
-
-```sql
-CREATE DATABASE IF NOT EXISTS eventlog;
-RENAME TABLE events TO eventlog.events, event_notifications TO eventlog.event_notifications;
-```
-
-Nothing to move on SQLite.
+A database made before 0.1.0 keeps the two event tables somewhere else:
+[Upgrading](/reference/upgrading/#the-event-tables-move-into-eventlog) moves them.
 
 To rename it later, see [Renaming it later](/reference/tables/events/#renaming-it-later).
 

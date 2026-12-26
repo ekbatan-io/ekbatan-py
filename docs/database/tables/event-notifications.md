@@ -62,7 +62,7 @@ The same table, from the same definition. Only the types differ - `CHAR(36)` for
 `DATETIME(6)` for the timestamps, text that must be JSON for `action_params` and `payload` -
 exactly as in [`events`](events.md), which says
 [why that is text](events.md#why-the-json-columns-are-text-on-mysql) and
-[how to move an existing database](events.md#upgrading-an-existing-mysql-database). The due
+[how to move an existing database](../../upgrading.md#mysql-the-event-tables-json-columns-become-text). The due
 index is a composite one, because MySQL and MariaDB have no partial indexes:
 
 ```sql

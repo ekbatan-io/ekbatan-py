@@ -205,33 +205,8 @@ Persian text. On MariaDB nothing changes: this is what MariaDB itself makes of `
 It is cheaper, too. On MySQL 8.4 with 200,000 rows, writes were about 20% faster, reads about
 3 times faster, and the table 10% smaller than with `JSON`.
 
-## Upgrading an existing MySQL database
-
-Tables made with MySQL's `JSON` type move to text with this, as a migration of its own. It leaves
-both tables the same as new ones:
-
-```sql
-ALTER TABLE eventlog.events
-    MODIFY action_params LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
-    MODIFY payload       LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
-    ADD CONSTRAINT ck_events_action_params_json CHECK (JSON_VALID(action_params)),
-    ADD CONSTRAINT ck_events_payload_json CHECK (JSON_VALID(payload));
-ALTER TABLE eventlog.event_notifications
-    MODIFY action_params LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
-    MODIFY payload       LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
-    ADD CONSTRAINT ck_event_notifications_action_params_json CHECK (JSON_VALID(action_params)),
-    ADD CONSTRAINT ck_event_notifications_payload_json CHECK (JSON_VALID(payload));
-```
-
-- MySQL copies the table to do it, so writes to it wait while it runs. `ALGORITHM=INPLACE` is
-  refused.
-- Rows already there keep the text MySQL made of them:
-  `{"amount": 19.99, ..., "newBalance": 120.5}`. Rows written after it are exact.
-- Nothing else changes: Ekbatan already writes plain JSON text, so the ALTER alone is enough.
-- Debezium keeps streaming through it. The column's type in its messages changes from
-  `io.debezium.data.Json` to a plain string, and the Debezium transforms from Ekbatan for Java
-  accept both.
-- MariaDB needs nothing: its `JSON` already is this text column.
+Event tables made by 0.3.x use MySQL's `JSON` type:
+[Upgrading](/reference/upgrading/#mysql-the-event-tables-json-columns-become-text) moves them to text.
 
 ## What each database keeps
 

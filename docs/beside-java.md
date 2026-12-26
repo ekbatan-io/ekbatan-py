@@ -115,7 +115,7 @@ three, so the type you declare the field with decides. Declare it `Instant`, `Lo
 On MySQL the event tables keep `action_params` and `payload` as text, so `50.00` is streamed as
 `50.00` there too, whichever language wrote it. An `events` table made with MySQL's `JSON` type
 still turns it into `50.0`, because that type keeps a number with a fraction as a double;
-[Upgrading an existing MySQL database](database/tables/events.md#upgrading-an-existing-mysql-database)
+[Upgrading](upgrading.md#mysql-the-event-tables-json-columns-become-text)
 moves it to text.
 
 The full rules for writing and reading a payload are on

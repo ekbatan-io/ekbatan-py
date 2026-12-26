@@ -99,6 +99,7 @@ PAIRS: dict[str, tuple[str, ...]] = {
     "database/repositories.md": ("reference/repository.mdx",),
     "beside-java.md": ("reference/beside-java.mdx",),
     "types-across-ports.md": ("reference/types-across-ports.mdx",),
+    "upgrading.md": ("reference/upgrading.mdx",),
     "database/config-files.md": ("reference/config-files.mdx",),
     "database/schemagen.md": ("reference/schemagen.mdx",),
     "database/sharding.md": ("reference/sharding.mdx",),

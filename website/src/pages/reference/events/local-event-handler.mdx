@@ -473,10 +473,8 @@ timeout, the database's statement timeout, the broker's send timeout. Then a slo
 the handler raise by itself, cleanly, and nothing is left running behind the job's back. The
 handler time limit is the safety net, not the plan.
 
-**Upgrading from a version without the limit.** There was no limit before: a stuck handler
-silently stopped all local event handling. Now a handler that normally takes more than a minute
-is cut off and retried. Give it a longer `timeout()`, raise `handling_handler_timeout`, or switch
-the limit off.
+Coming from 0.3.x, where handler calls had no limit: see
+[Upgrading](/reference/upgrading/#handler-calls-have-a-time-limit).
 
 ## Handlers must be idempotent
 
