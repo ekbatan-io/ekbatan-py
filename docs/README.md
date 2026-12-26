@@ -32,6 +32,8 @@ Linked from the top-level [README](../README.md). Each section has its own index
 - **[Observability](runtime/observability.md)** - spans, attributes, metrics, what to alert on
 - **[Running beside a Java service](beside-java.md)** - working with a Java service through
   events on a broker and a Redis lock: what lines up
+- **[Types across ports](types-across-ports.md)** - what arrives unchanged between Python, Java
+  and Rust services, type by type, and what doesn't
 - **[Releasing](../RELEASE.md)** - how a release is cut
 
 **About the port**

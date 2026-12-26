@@ -186,6 +186,7 @@ Java pattern writes `%X{ekbatanShard}`.
 
 ## See also
 
+- [Types across ports](types-across-ports.md) - what arrives unchanged, type by type
 - [Framework tables](database/tables.md) - each table in full
 - [Sharding](database/sharding.md) - the id layout
 - [Keyed locks](database/keyed-locks.md) - the providers

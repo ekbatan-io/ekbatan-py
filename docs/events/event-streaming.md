@@ -622,3 +622,4 @@ update, and a consumer sees the event's row a second time. Set the connector's
 - [`events`](../database/tables/events.md) - the contract this path depends on
 - [The outbox](../concepts/outbox.md) - why the rows are there
 - [In-process handlers](local-event-handler.md) - the other path
+- [Types across ports](../types-across-ports.md) - what arrives unchanged in a Java or Rust consumer

@@ -612,3 +612,4 @@ insert, so fan-out's `UPDATE delivered = TRUE` never becomes a Kafka message.
 - [`event_notifications`](../database/tables/event-notifications.md) - the table and its states
 - [Distributed jobs](../jobs/distributed-jobs.md) - what both of these are
 - [Streaming with Debezium](event-streaming.md) - the other consumer path
+- [Types across ports](../types-across-ports.md) - how a payload's values are read back, and their limits
