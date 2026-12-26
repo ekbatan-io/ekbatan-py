@@ -689,6 +689,7 @@ def _revive(value: Any, hint: Any) -> Any:
     if value is None or hint is None or hint is Any:
         return value
 
+    optional = False
     for _ in range(16):
         # `type When = Instant` and `Annotated[Instant, ...]` read as what they stand for.
         if isinstance(hint, typing.TypeAliasType):
@@ -700,6 +701,7 @@ def _revive(value: Any, hint: Any) -> Any:
         # `Decimal | None` and friends: the interesting type is the one that is not None.
         if typing.get_origin(hint) in (typing.Union, types.UnionType):
             candidates = [a for a in typing.get_args(hint) if a is not type(None)]
+            optional = optional or len(candidates) < len(typing.get_args(hint))
             if len(candidates) != 1:
                 kinds = _time_kinds(candidates)
                 if len(kinds) > 1:
@@ -719,14 +721,14 @@ def _revive(value: Any, hint: Any) -> Any:
         if isinstance(value, bool):
             return "true" if value else "false"
         return str(value) if isinstance(value, int | Decimal) else value
+    if origin is bool:
+        return value
+    if origin is int:
+        return _read_int(value, optional)
     if origin is Decimal:
-        if isinstance(value, Decimal):
-            return value
-        if isinstance(value, int | str) and not isinstance(value, bool):
-            return Decimal(value)
-        return Decimal(str(value))
+        return _read_decimal(value)
     if origin is float:
-        return float(value) if isinstance(value, int | Decimal | str) else value
+        return _read_float(value, optional)
     if origin is uuid.UUID:
         return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
     if origin is datetime:
@@ -768,6 +770,104 @@ def _revive(value: Any, hint: Any) -> Any:
     if origin in (dict, Mapping) and isinstance(value, Mapping) and len(args) == 2:
         return {k: _revive(v, args[1]) for k, v in value.items()}
     return value
+
+
+# What Jackson reads from text into a number field, measured against Jackson 3.1.8
+# (`tests/fixtures/number_text/java.out`). Java trims only characters up to the space, not a
+# no-break space; a whole number takes any Unicode digit, a decimal or a double only 0-9.
+_WHOLE_TEXT = re.compile(r"[+-]?\d+")
+_DECIMAL_TEXT = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", re.ASCII)
+_DOUBLE_WORDS = {
+    "NaN": math.nan,
+    "Infinity": math.inf,
+    "+Infinity": math.inf,
+    "-Infinity": -math.inf,
+}
+
+
+def _java_trim(text: str) -> str:
+    """Java's ``String.trim()``: every character up to and including the space, at both ends."""
+    start, end = 0, len(text)
+    while start < end and text[start] <= " ":
+        start += 1
+    while end > start and text[end - 1] <= " ":
+        end -= 1
+    return text[start:end]
+
+
+def _not_a_number(value: Any, kind: str) -> ValueError:
+    return ValueError(f"not {kind}: {type(value).__name__}")
+
+
+def _read_int(value: Any, optional: bool) -> int | None:
+    """An ``int`` field, as Jackson reads a Java ``long`` - an ``Long`` when the field may be
+    ``None``. A number with a fraction is cut toward zero (``5.99`` is 5, ``-5.5`` is -5); text
+    is a whole number with an optional sign, nothing else (``"5"``, ``" 5 "``; not ``"5.0"``,
+    ``"1e3"`` or ``"1_0"``); empty text is ``None`` if the field allows it; ``true`` is refused."""
+    if isinstance(value, bool):
+        raise _not_a_number(value, "a whole number")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, Decimal | float):
+        if not math.isfinite(value):
+            raise ValueError("not a whole number")
+        return int(value)
+    if isinstance(value, str):
+        text = _java_trim(value)
+        if not text and optional:
+            return None
+        if _WHOLE_TEXT.fullmatch(text):
+            return int(text)
+        raise ValueError("text that is not a whole number")
+    raise _not_a_number(value, "a whole number")
+
+
+def _read_float(value: Any, optional: bool) -> float | None:
+    """A ``float`` field, as Jackson reads a Java ``double`` - a ``Double`` when the field may
+    be ``None``. Text is a decimal number (``"5"``, ``".5"``, ``"1E3"``), or exactly ``NaN``,
+    ``Infinity``, ``+Infinity`` or ``-Infinity``; not ``"nan"``, ``"inf"`` or ``"1_0"``. Empty
+    text is ``None`` if the field allows it; ``true`` is refused."""
+    if isinstance(value, bool):
+        raise _not_a_number(value, "a number")
+    if isinstance(value, int | Decimal | float):
+        return float(value)
+    if isinstance(value, str):
+        if value in _DOUBLE_WORDS:
+            return _DOUBLE_WORDS[value]
+        text = _java_trim(value)
+        if not text and optional:
+            return None
+        if _DECIMAL_TEXT.fullmatch(text):
+            return float(text)
+        raise ValueError("text that is not a number")
+    raise _not_a_number(value, "a number")
+
+
+def _read_decimal(value: Any) -> Decimal | None:
+    """A ``Decimal`` field, as Jackson reads a ``BigDecimal``: a number exactly as written, or
+    text in the same form (``"5"``, ``".5"``, ``"1E3"``; not ``NaN``, ``Infinity`` or
+    ``"1_0"``). Empty text is ``None``, as Jackson gives null. There is no minus zero: ``-0.0``
+    is ``0.0``."""
+    if isinstance(value, bool):
+        raise _not_a_number(value, "a decimal")
+    if isinstance(value, str):
+        text = _java_trim(value)
+        if not text:
+            return None
+        if not _DECIMAL_TEXT.fullmatch(text):
+            raise ValueError("text that is not a decimal")
+        number = Decimal(text)
+    elif isinstance(value, Decimal):
+        number = value
+    elif isinstance(value, int):
+        number = Decimal(value)
+    elif isinstance(value, float):
+        number = Decimal(str(value))
+    else:
+        raise _not_a_number(value, "a decimal")
+    if not number.is_finite():
+        raise ValueError("not a finite decimal")
+    return number.copy_abs() if number.is_zero() else number
 
 
 def _read_datetime(value: Any, kind: Any) -> datetime:

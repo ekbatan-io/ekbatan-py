@@ -2012,3 +2012,21 @@ the migration tool untouched, no effect on SQLite. The calls the ledger left to 
 7. **Hand-built registries in the examples and docs are given `layout.eventlog_schema`**, so an
    application that sets the name in its file doesn't leave its handler or jobs registry on
    `eventlog`.
+
+## Open items, group 1 (EKB-0645-)
+
+The user's go-ahead on 2026-12-26 for group 1 of the cross-port open items
+(`ekbatan-rs/docs/OPEN-ITEMS.md`). Ledger: `FINISH-LEDGER.md`.
+
+1. **A number field reads text the way Jackson reads it into the matching Java type (item 10).**
+   Jackson takes `"5"` into a `long`, `" 5 "` too, and cuts a JSON `5.99` to 5; it refuses
+   `"5.0"`, `"1e3"`, `"1_0"`, `"abc"` and `true`. A `double` takes `"NaN"`, `"Infinity"` and
+   `".5"` but not `"nan"` or `"inf"`; a `BigDecimal` takes neither, and reads empty text as null.
+   All 270 answers are recorded from Jackson 3.1.8 (`tests/fixtures/number_text/`). Before, an
+   `int` field kept `"5"` as text and `true` as a bool, and a `float` field took `true` as 1.0:
+   153 of the 281 checks failed. Python's `int` stands for Java's `long`, `int | None` for `Long`,
+   `float` for `double`, `float | None` for `Double`.
+2. **Two differences kept.** A whole number too big for a Java `long` is read, because a Python
+   `int` has no upper limit and the writer writes such numbers; and a JSON `null` in a number field
+   not declared `| None` stays `None` - refusing it would be a change to every field, not to text
+   in a number field. Not taken: refusing both, as Jackson does.
