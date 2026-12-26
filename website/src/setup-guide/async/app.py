@@ -113,6 +113,8 @@ def build(settings: Settings | None = None, *, clock: Clock | None = None) -> Wa
                 AsyncDataSource.from_config(_required(member, "handlersConfig")),
             )
         )
+        # A registry built here, not from the layout, takes the event tables' name from it.
+        .with_eventlog_schema(layout.eventlog_schema)
         .build()
     )
     handler_wallet_repository = WalletRepository(handler_registry)
@@ -146,6 +148,7 @@ def build(settings: Settings | None = None, *, clock: Clock | None = None) -> Wa
     events_registry = (
         DatabaseRegistry.builder()
         .with_default_database(TransactionManager(layout.default_shard, jobs_data_source))
+        .with_eventlog_schema(layout.eventlog_schema)
         .build()
     )
     events_config = ekbatan.local_event_handler
