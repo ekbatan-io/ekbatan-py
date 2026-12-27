@@ -36,6 +36,7 @@ import mysql_V0002__scheduled_tasks_sql from "../../../../ekbatan-py-examples/fa
 import mysql_V0003__wallets_sql from "../../../../ekbatan-py-examples/fastapi-wallet-rest-uv-mysql/src/fastapi_wallet_rest_mysql/migrations/V0003__wallets.sql?raw";
 import mysql_V0004__notifications_sql from "../../../../ekbatan-py-examples/fastapi-wallet-rest-uv-mysql/src/fastapi_wallet_rest_mysql/migrations/V0004__notifications.sql?raw";
 import mariadb_sync_ekbatan_yaml from "../../setup-guide/mariadb/sync/ekbatan.yaml?raw";
+import init_sql from "../../setup-guide/init.sql?raw";
 import mariadb_async_ekbatan_yaml from "../../setup-guide/mariadb/async/ekbatan.yaml?raw";
 import mariadb_V0000__create_eventlog_database_sql from "../../../../ekbatan-py-examples/fastapi-wallet-rest-uv-mariadb/src/fastapi_wallet_rest_mariadb/migrations/V0000__create_eventlog_database.sql?raw";
 import mariadb_V0001__eventlog_sql from "../../../../ekbatan-py-examples/fastapi-wallet-rest-uv-mariadb/src/fastapi_wallet_rest_mariadb/migrations/V0001__eventlog.sql?raw";
@@ -360,11 +361,24 @@ docker run --rm -d --name wallet-pg \
 
 </div>
 
+<div data-db="mysql mariadb">
+
+The service logs in as its own user, `wallet`, never as root. The image makes that user, with its
+own database, `wallet`. The first migration (step 5) creates a second database, `wallet_eventlog`,
+for the framework's event tables, so the user needs that one too, and nothing more. This file
+gives it exactly that; the server runs it once, as root, when it is first made:
+
+<CodeBlock filename="init.sql" language="sql" shadow="default" code={init_sql} />
+
+</div>
+
 <div data-db="mysql">
 
 ```bash
 docker run --rm -d --name wallet-mysql \
   -e MYSQL_ROOT_PASSWORD=ekbatan -e MYSQL_DATABASE=wallet \
+  -e MYSQL_USER=wallet -e MYSQL_PASSWORD=wallet \
+  -v "$PWD/init.sql:/docker-entrypoint-initdb.d/init.sql:ro" \
   -p 3306:3306 mysql:8.4
 ```
 
@@ -375,6 +389,8 @@ docker run --rm -d --name wallet-mysql \
 ```bash
 docker run --rm -d --name wallet-mariadb \
   -e MARIADB_ROOT_PASSWORD=ekbatan -e MARIADB_DATABASE=wallet \
+  -e MARIADB_USER=wallet -e MARIADB_PASSWORD=wallet \
+  -v "$PWD/init.sql:/docker-entrypoint-initdb.d/init.sql:ro" \
   -p 3306:3306 mariadb:11.4
 ```
 
@@ -389,9 +405,9 @@ container with nothing set. Elsewhere, set the variables the file names.
 
 <div data-db="mysql mariadb">
 
-The login is root because the first migration (step 5) creates a second database,
-`wallet_eventlog`, for the framework's event tables. Any login allowed to create that database and
-to use it will do.
+Root's password is only for the server's own setup; nothing in the service uses it. On a server
+someone else runs, ask for the same thing: a login with all rights on `wallet` and on
+`wallet_eventlog`.
 
 </div>
 
@@ -826,7 +842,7 @@ other's events. Left out, the name is `eventlog` - see
 [Naming the schema](/reference/tables/events/#naming-the-schema).
 
 The first migration makes the database. It runs on `wallet`'s connection, so the login needs the
-right to create a database and to use it - root here (step 2).
+right to create that database and to use it - which `init.sql` gives the `wallet` user (step 2).
 
 </div>
 
@@ -1949,7 +1965,7 @@ docker exec wallet-pg psql -U ekbatan -d wallet -c '\dt public.*' -c '\dt eventl
 <div data-db="mysql">
 
 ```bash
-docker exec wallet-mysql mysql -uroot -pekbatan -e 'SHOW TABLES FROM wallet; SHOW TABLES FROM wallet_eventlog'
+docker exec wallet-mysql mysql -uwallet -pwallet -e 'SHOW TABLES FROM wallet; SHOW TABLES FROM wallet_eventlog'
 ```
 
 </div>
@@ -1957,7 +1973,7 @@ docker exec wallet-mysql mysql -uroot -pekbatan -e 'SHOW TABLES FROM wallet; SHO
 <div data-db="mariadb">
 
 ```bash
-docker exec wallet-mariadb mariadb -uroot -pekbatan -e 'SHOW TABLES FROM wallet; SHOW TABLES FROM wallet_eventlog'
+docker exec wallet-mariadb mariadb -uwallet -pwallet -e 'SHOW TABLES FROM wallet; SHOW TABLES FROM wallet_eventlog'
 ```
 
 </div>
@@ -2006,7 +2022,7 @@ docker exec wallet-pg psql -U ekbatan -d wallet -c \
 <div data-db="mysql">
 
 ```bash
-docker exec wallet-mysql mysql -uroot -pekbatan wallet -e \
+docker exec wallet-mysql mysql -uwallet -pwallet wallet -e \
   'SELECT action_name, model_type, event_type, delivered FROM wallet_eventlog.events ORDER BY event_date'
 ```
 
@@ -2021,7 +2037,7 @@ docker exec wallet-mysql mysql -uroot -pekbatan wallet -e \
 <div data-db="mariadb">
 
 ```bash
-docker exec wallet-mariadb mariadb -uroot -pekbatan wallet -e \
+docker exec wallet-mariadb mariadb -uwallet -pwallet wallet -e \
   'SELECT action_name, model_type, event_type, delivered FROM wallet_eventlog.events ORDER BY event_date'
 ```
 

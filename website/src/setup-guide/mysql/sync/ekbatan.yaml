@@ -23,16 +23,16 @@ ekbatan:
                   init_command: SET time_zone = '+00:00'
                 url: ${WALLET_DATABASE_URL:-mysql+pymysql://localhost:3306/wallet}
                 # The login lives here, never in the url - a url is logged and repeated.
-                username: ${WALLET_DATABASE_USERNAME:-root}
-                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
+                username: ${WALLET_DATABASE_USERNAME:-wallet}
+                password: ${WALLET_DATABASE_PASSWORD:-wallet}
                 poolSize: 10
               # The scheduler. At least twice its worker threads.
               jobsConfig:
                 dataSourceProperties:
                   init_command: SET time_zone = '+00:00'
                 url: ${WALLET_DATABASE_URL:-mysql+pymysql://localhost:3306/wallet}
-                username: ${WALLET_DATABASE_USERNAME:-root}
-                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
+                username: ${WALLET_DATABASE_USERNAME:-wallet}
+                password: ${WALLET_DATABASE_PASSWORD:-wallet}
                 poolSize: 8
 
   local-event-handler:
