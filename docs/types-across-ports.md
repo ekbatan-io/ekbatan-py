@@ -65,9 +65,13 @@ at any length, so nothing is rounded or refused on the way.
 - **Avro** keeps times to the microsecond only, between any two services, Java to Java too. A
   decimal comes back at the scale its schema names: `120.50` in a `decimal(38,18)` arrives as
   `120.500000000000000000`, the same number. A decimal with more places than the schema has is
-  refused, not rounded.
+  refused, not rounded. A decimal with no limit on its decimal places goes in a `string` field,
+  which receives the number's text, as in Protobuf, and a `double` takes `NaN`, `Infinity` and
+  `-Infinity`. Both arrive with Java's next release: 1.3.2's Avro transform refuses a number in a
+  `string` field, and NaN or Infinity in a `double`.
 - **Protobuf** has no decimal type: put a decimal in a `string` field and it arrives as written.
-  An empty list and a missing list arrive the same.
+  An empty list and a missing list arrive the same. A number that can be `None` needs `optional`
+  (or a wrapper type such as `DoubleValue`): a plain number field turns `None` into `0`.
 
 ## The databases
 

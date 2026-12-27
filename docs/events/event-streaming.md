@@ -260,10 +260,13 @@ does:
   fraction as a `Decimal`. A message you parse yourself needs `json.loads(value,
   parse_float=Decimal)`: a plain `json.loads` makes that number a `float` before Ekbatan sees it,
   which drops a trailing zero and keeps about 17 digits.
-- **Avro**: a `decimal` field comes back as a `Decimal` with the schema's scale, with every digit
-  the message holds. The transform from Ekbatan for Java 1.3.2 reads a payload's numbers as
-  doubles before it encodes them, so a decimal past about 17 digits is already rounded in the
-  message.
+- **Avro**: a decimal with a known number of decimal places goes in a `decimal` field with
+  precision and scale, and comes back as a `Decimal` with the schema's scale, with every digit the
+  message holds. With no limit, it goes in a `string` field, which receives the number's text, as
+  a Protobuf `string` field does; that arrives with Java's next release, as 1.3.2's transform
+  refuses a number in a `string` field. The transform from Ekbatan for Java 1.3.2 also reads a
+  payload's numbers as doubles before it encodes them, so a decimal past about 17 digits is
+  already rounded in the message.
 - **Protobuf** has no decimal type. A `string` field keeps a decimal's own text, every digit; a
   `double` field holds about 17.
 - **From PostgreSQL**, a row carries its `jsonb` text: every digit, but in `jsonb`'s own key order
@@ -478,11 +481,21 @@ field path**. It is never forced into a default:
 |---|---|
 | The value's type disagrees with the schema | Fails, naming the field — e.g. *Field `WalletDeposit.count` is declared LONG so it needs a number, but the payload has a STRING* |
 | `["null", T]` — Avro's spelling of optional | Decided by the schema alone: `null` to the null branch, otherwise `T` |
-| A union with several non-null branches | The branch that converts *and* accounts for most of the JSON's keys; ties break toward the tighter schema, then declaration order with a WARN |
+| A union with several non-null branches | A branch that takes the value as it is wins over one that would change it: a number in `["null","string","long"]` is a `long`. Then the branch that converts *and* accounts for most of the JSON's keys; ties break toward the tighter schema, then declaration order with a WARN |
 | `decimal`, `timestamp-millis`/`-micros`/`-nanos`, `date`, `uuid` | Handled as those types. A decimal too precise for the schema's scale fails rather than rounding silently |
+| A number in a `string` field | Its text, every digit, as written: `120.50` arrives as `"120.50"`, `1E-7` as `"1E-7"`. The same text a Protobuf `string` field gets. Use it for a decimal with no limit on its decimal places |
+| `"NaN"`, `"Infinity"` or `"-Infinity"` in a `double` or `float` field | That value. This library writes those three as text, as Java does; any other text fails, as in Protobuf |
 | A timestamp given as a **number** | Taken to be already in the unit the schema declares — no scaling. `1700000000000` in a `timestamp-micros` field reads as 1.7 million microseconds: January 1970, not November 2023. A number carries no unit, so nothing can detect the mistake |
 | A field absent from the JSON | Its schema default, or a failure if it has none |
 | A field present in the JSON but not in the schema | Dropped, with one WARN — so an additive change to an event class cannot take the pipeline down, but the drift is visible |
+
+The two rows on a `string` field and on NaN arrive with Java's next release: 1.3.2's Avro
+transform refuses a number in a `string` field, and NaN or Infinity in a `double`.
+
+**Protobuf: a number that can be null.** Declare it `optional` (`optional double amount = 3;`)
+or use a wrapper type such as `google.protobuf.DoubleValue`. A `None` in the payload then
+arrives as not set. A plain `double` can't be "not set", so a `None` arrives as `0.0`: that
+is Protobuf's own rule for such a field.
 
 As a Python producer, read the timestamp row twice. This library writes a `datetime` in a payload
 as an **ISO-8601 string**, which converts to whatever unit the field declares. Put a bare epoch
