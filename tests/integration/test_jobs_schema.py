@@ -419,3 +419,43 @@ def test_on_sqlite_the_setting_has_no_effect(backend: Any) -> None:
     finally:
         table.metadata.drop_all(engine)
         engine.dispose()
+
+
+def test_emit_ddl_writes_a_migration_that_makes_the_jobs_schema(backend: Any) -> None:
+    """``emit_ddl`` for the jobs table in a schema of its own, applied to an empty database,
+    makes the schema - a database on MySQL and MariaDB - and the table in it, and the jobs run
+    there."""
+    from db_scheduler.clock import SettableClock
+    from sqlalchemy import MetaData
+
+    from ekbatan.migrations import emit_ddl
+    from ekbatan.schema import scheduled_tasks_table
+
+    if backend.dialect == "sqlite":
+        pytest.skip("SQLite: the setting has no effect, so no schema to make")
+    url = backend.url("ekbatan_jobs_emitted")
+    drop_jobs_schema(url, backend.dialect, "emitted_jobs")
+    metadata = MetaData()
+    scheduled_tasks_table(metadata, schema="emitted_jobs")
+    ddl = emit_ddl(metadata, backend.dialect)
+    report = Report("orders-report")
+    try:
+        execute(url, *(s for s in ddl.split(";") if s.strip()))
+        with persistence.DatabaseRegistry.from_config(single(url)) as events:
+            registry = (
+                job_registry()
+                .data_source(events.default.primary)
+                .with_job(report)
+                .schema("emitted_jobs")
+                .register_shutdown_hook(False)
+                .build_manual(SettableClock(EPOCH))
+            )
+            with started(registry):
+                registry.start()
+                registry.scheduler.run_any_due_executions()
+
+        assert report.runs == 1
+        rows = scalar(url, "SELECT count(*) FROM emitted_jobs.scheduled_tasks")
+        assert rows == 1, "the job's row is in the emitted table"
+    finally:
+        drop_jobs_schema(url, backend.dialect, "emitted_jobs")

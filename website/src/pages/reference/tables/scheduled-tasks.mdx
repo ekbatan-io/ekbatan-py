@@ -166,8 +166,8 @@ On MySQL and MariaDB the schema is a database: the migration starts with
 `GRANT ALL PRIVILEGES ON orders_jobs.* TO 'orders'@'%';`. The table and its indexes are the same
 as above, with `orders_jobs.` in front of the table's name.
 
-`emit_ddl` writes the table and its indexes for a table declared in the schema; the
-`CREATE SCHEMA` or `CREATE DATABASE` line is yours to add:
+`emit_ddl` writes these statements for a table declared in the schema, the schema or database
+first:
 
 ```python
 from sqlalchemy import MetaData
@@ -177,7 +177,7 @@ from ekbatan.schema import scheduled_tasks_table
 
 metadata = MetaData()
 scheduled_tasks_table(metadata, schema="orders_jobs")
-print(emit_ddl(metadata, "postgresql"))  # CREATE TABLE orders_jobs.scheduled_tasks (...
+print(emit_ddl(metadata, "postgresql"))  # starts with CREATE SCHEMA IF NOT EXISTS orders_jobs;
 ```
 
 ### Moving an existing table

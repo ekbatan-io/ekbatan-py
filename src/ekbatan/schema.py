@@ -547,7 +547,13 @@ def scheduled_tasks_table(
     table = db_scheduler_table(metadata, name)
     if schema is not None:
         table.schema = schema
+    # `emit_ddl` creates a named schema before the table, as for the event tables.
+    table.info[_JOBS_TABLE] = True
     return table
+
+
+#: Marks db-scheduler's table, for `emit_ddl`.
+_JOBS_TABLE: Final = "ekbatan_jobs_table"
 
 
 #: The two event tables as the framework itself reads and writes them, on a metadata of their own,

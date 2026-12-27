@@ -2036,9 +2036,10 @@ ledger left to this port:
 4. **schemagen is unchanged.** It already builds `scheduled_tasks_table(metadata, schema="...")`
    when the table is read from a schema listed in `schemas`; a test now shows it on PostgreSQL,
    MySQL and MariaDB.
-5. **`emit_ddl` does not write `CREATE SCHEMA` for the jobs table**, as it does for the event
-   tables; the docs show the line in the app's migration (ledger decision 7). Extending it would
-   be a small change if wanted.
+5. **`emit_ddl` writes `CREATE SCHEMA` (`CREATE DATABASE` on MySQL and MariaDB) first for the
+   jobs table declared in a schema**, as it does for the event tables (EKB-0658, asked for after
+   EKB-0657 left the line to the app). Without it, a migration emitted for a named jobs schema
+   failed on an empty database.
 6. **The start-up checks name the table** they looked in, `scheduled_tasks` or
    `<schema>.scheduled_tasks`, matching Java's new wording; the name is taken from the built
    scheduler, so a customizer's own name is the one shown.

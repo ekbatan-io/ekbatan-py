@@ -1799,9 +1799,17 @@ def emit_ddl(metadata: MetaData, dialect: str) -> str:
     :func:`~ekbatan.schema.outbox_table` was given another schema - and that schema is created
     first: a schema on PostgreSQL, a database of its own on MySQL and MariaDB - Java's
     ``V0000__create_eventlog_database.sql``. On SQLite ``eventlog`` is the file itself
-    (:func:`~ekbatan.schema.eventlog_translation`).
+    (:func:`~ekbatan.schema.eventlog_translation`). The jobs table declared in a schema of its
+    own (:func:`~ekbatan.schema.scheduled_tasks_table` with ``schema=``) gets its schema created
+    first the same way.
     """
-    from .schema import _EVENT_TABLE, EVENTLOG_SCHEMA, _eventlog_creates, eventlog_translation
+    from .schema import (
+        _EVENT_TABLE,
+        _JOBS_TABLE,
+        EVENTLOG_SCHEMA,
+        _eventlog_creates,
+        eventlog_translation,
+    )
 
     target_dialect = _dialect(dialect)
     translation = eventlog_translation(target_dialect.name) or {}
@@ -1818,7 +1826,11 @@ def emit_ddl(metadata: MetaData, dialect: str) -> str:
         elif (
             schema is not None
             and schema not in created
-            and (schema == EVENTLOG_SCHEMA or original.info.get(_EVENT_TABLE))
+            and (
+                schema == EVENTLOG_SCHEMA
+                or original.info.get(_EVENT_TABLE)
+                or original.info.get(_JOBS_TABLE)
+            )
             and target_dialect.name in (creates := _eventlog_creates(schema))
         ):
             statements.append(f"{creates[target_dialect.name]};")
