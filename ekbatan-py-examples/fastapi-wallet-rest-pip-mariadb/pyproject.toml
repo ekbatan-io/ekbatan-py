@@ -14,7 +14,7 @@ build-backend = "setuptools.build_meta"
 
 # setuptools packs only .py files unless told. The service reads these at startup.
 [tool.setuptools.package-data]
-fastapi_wallet_rest_mariadb = ["ekbatan.yaml", "migrations/*.sql"]
+fastapi_wallet_rest_mariadb = ["ekbatan.yaml", "init.sql", "migrations/*.sql"]
 
 # schemagen's settings, as Java's build script carries jOOQ's: `make schema` runs
 # `python -m ekbatan.schemagen`, which reads them. A flag on the command wins.

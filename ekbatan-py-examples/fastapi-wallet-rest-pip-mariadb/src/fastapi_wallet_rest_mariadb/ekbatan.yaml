@@ -34,8 +34,8 @@ ekbatan:
                   init_command: SET SESSION innodb_lock_wait_timeout=10, time_zone = '+00:00'
                 url: ${WALLET_GLOBAL_URL:-mariadb+pymysql://localhost:3306/wallet}
                 # The login lives here, never in the url - a url is logged and repeated.
-                username: ${WALLET_DATABASE_USERNAME:-root}
-                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
+                username: ${WALLET_DATABASE_USERNAME:-wallet}
+                password: ${WALLET_DATABASE_PASSWORD:-wallet}
                 poolSize: 10
                 poolTimeout: PT5S
               # The scheduler. At least twice the job worker threads: a job body holding the last
@@ -45,8 +45,8 @@ ekbatan:
                 dataSourceProperties:
                   init_command: SET time_zone = '+00:00'
                 url: ${WALLET_GLOBAL_URL:-mariadb+pymysql://localhost:3306/wallet}
-                username: ${WALLET_DATABASE_USERNAME:-root}
-                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
+                username: ${WALLET_DATABASE_USERNAME:-wallet}
+                password: ${WALLET_DATABASE_PASSWORD:-wallet}
                 poolSize: 8
               # Held lock leases. One connection per lease that can be held at once.
               lockConfig:
@@ -54,8 +54,8 @@ ekbatan:
                 dataSourceProperties:
                   init_command: SET time_zone = '+00:00'
                 url: ${WALLET_GLOBAL_URL:-mariadb+pymysql://localhost:3306/wallet}
-                username: ${WALLET_DATABASE_USERNAME:-root}
-                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
+                username: ${WALLET_DATABASE_USERNAME:-wallet}
+                password: ${WALLET_DATABASE_PASSWORD:-wallet}
                 poolSize: 5
       - group: 1
         name: mexico
@@ -75,8 +75,8 @@ ekbatan:
                   init_command: SET SESSION innodb_lock_wait_timeout=10, time_zone = '+00:00'
                 url: ${WALLET_MEXICO_URL:-mariadb+pymysql://localhost:3307/wallet}
                 # The login lives here, never in the url - a url is logged and repeated.
-                username: ${WALLET_DATABASE_USERNAME:-root}
-                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
+                username: ${WALLET_DATABASE_USERNAME:-wallet}
+                password: ${WALLET_DATABASE_PASSWORD:-wallet}
                 poolSize: 10
                 poolTimeout: PT5S
               # The scheduler. At least twice the job worker threads: a job body holding the last
@@ -86,8 +86,8 @@ ekbatan:
                 dataSourceProperties:
                   init_command: SET time_zone = '+00:00'
                 url: ${WALLET_MEXICO_URL:-mariadb+pymysql://localhost:3307/wallet}
-                username: ${WALLET_DATABASE_USERNAME:-root}
-                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
+                username: ${WALLET_DATABASE_USERNAME:-wallet}
+                password: ${WALLET_DATABASE_PASSWORD:-wallet}
                 poolSize: 8
               # Held lock leases. One connection per lease that can be held at once.
               lockConfig:
@@ -95,8 +95,8 @@ ekbatan:
                 dataSourceProperties:
                   init_command: SET time_zone = '+00:00'
                 url: ${WALLET_MEXICO_URL:-mariadb+pymysql://localhost:3307/wallet}
-                username: ${WALLET_DATABASE_USERNAME:-root}
-                password: ${WALLET_DATABASE_PASSWORD:-ekbatan}
+                username: ${WALLET_DATABASE_USERNAME:-wallet}
+                password: ${WALLET_DATABASE_PASSWORD:-wallet}
                 poolSize: 5
 
   local-event-handler:

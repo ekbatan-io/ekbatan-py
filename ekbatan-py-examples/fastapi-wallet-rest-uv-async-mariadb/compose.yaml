@@ -1,15 +1,23 @@
 # The databases `make run` starts, and stops when the app stops. Written by
 # scripts/sync-examples.py: the image the tests use, the login and database
 # ekbatan.yaml defaults to.
+#
+# The service logs in as its own user, wallet, never as root. The image makes that
+# user with its own database; init.sql, which the server runs once when it is first
+# made, gives it wallet_eventlog too, the database the first migration creates.
 services:
   mariadb-global:
     image: mariadb:11.4
     environment:
       MARIADB_ROOT_PASSWORD: ekbatan
+      MARIADB_USER: wallet
+      MARIADB_PASSWORD: wallet
       MARIADB_DATABASE: wallet
       TZ: UTC
     ports:
       - "3306:3306"
+    volumes:
+      - "./src/fastapi_wallet_rest_async_mariadb/init.sql:/docker-entrypoint-initdb.d/init.sql:ro"
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 1s
@@ -19,10 +27,14 @@ services:
     image: mariadb:11.4
     environment:
       MARIADB_ROOT_PASSWORD: ekbatan
+      MARIADB_USER: wallet
+      MARIADB_PASSWORD: wallet
       MARIADB_DATABASE: wallet
       TZ: UTC
     ports:
       - "3307:3306"
+    volumes:
+      - "./src/fastapi_wallet_rest_async_mariadb/init.sql:/docker-entrypoint-initdb.d/init.sql:ro"
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 1s

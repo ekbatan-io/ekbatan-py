@@ -310,6 +310,8 @@ def pyproject(e: Example, build: str) -> str:
         )
     if build == "pip":
         data = '["ekbatan.yaml", "migrations/*.sql"]' if e.image else '["ekbatan.yaml"]'
+        if e.db in ("mysql", "mariadb"):
+            data = '["ekbatan.yaml", "init.sql", "migrations/*.sql"]'
         return (
             f"{head}dependencies = {toml_list(dependencies(e))}\n\n"
             f"[dependency-groups]\ndev = {toml_list(dev_dependencies(e))}\n\n"
@@ -493,13 +495,25 @@ SERVERS = {
     ),
     "mysql": (
         "mysql",
-        ["MYSQL_ROOT_PASSWORD: ekbatan", "MYSQL_DATABASE: {db}", "TZ: UTC"],
+        [
+            "MYSQL_ROOT_PASSWORD: ekbatan",
+            "MYSQL_USER: wallet",
+            "MYSQL_PASSWORD: wallet",
+            "MYSQL_DATABASE: {db}",
+            "TZ: UTC",
+        ],
         "3306",
-        '["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root", "-pekbatan"]',
+        '["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "wallet", "-pwallet"]',
     ),
     "mariadb": (
         "mariadb",
-        ["MARIADB_ROOT_PASSWORD: ekbatan", "MARIADB_DATABASE: {db}", "TZ: UTC"],
+        [
+            "MARIADB_ROOT_PASSWORD: ekbatan",
+            "MARIADB_USER: wallet",
+            "MARIADB_PASSWORD: wallet",
+            "MARIADB_DATABASE: {db}",
+            "TZ: UTC",
+        ],
         "3306",
         '["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]',
     ),
@@ -526,8 +540,15 @@ def compose(e: Example) -> str:
         "# The databases `make run` starts, and stops when the app stops. Written by",
         "# scripts/sync-examples.py: the image the tests use, the login and database",
         "# ekbatan.yaml defaults to.",
-        "services:",
     ]
+    if e.db in ("mysql", "mariadb"):
+        lines += [
+            "#",
+            "# The service logs in as its own user, wallet, never as root. The image makes that",
+            "# user with its own database; init.sql, which the server runs once when it is first",
+            "# made, gives it wallet_eventlog too, the database the first migration creates.",
+        ]
+    lines += ["services:"]
     for name, db, host_port in servers:
         lines += [
             f"  {name}:",
@@ -536,6 +557,14 @@ def compose(e: Example) -> str:
             *[f"      {line.format(db=db)}" for line in environment],
             "    ports:",
             f'      - "{host_port}:{port}"',
+            *(
+                [
+                    "    volumes:",
+                    f'      - "./src/{e.package}/init.sql:/docker-entrypoint-initdb.d/init.sql:ro"',
+                ]
+                if e.db in ("mysql", "mariadb")
+                else []
+            ),
             "    healthcheck:",
             f"      test: {check.format(db=db)}",
             "      interval: 1s",

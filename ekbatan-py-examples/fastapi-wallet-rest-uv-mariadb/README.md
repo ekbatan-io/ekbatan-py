@@ -61,8 +61,9 @@ On MariaDB a schema *is* a database, so the framework's two event tables live in
 their own beside `wallet`, on a server every database there shares. So it is named after the
 service, `wallet_eventlog` - `eventlogSchema` in `ekbatan.yaml` - and another service on the same
 server names its own. `V0000__create_eventlog_database.sql` creates it, from this database's
-connection, so the login needs the right to create a database and use it: root here, in
-`compose.yaml` and the tests. Each shard is its own server, so each has its own
+connection, so the login needs the right to create that database and use it. The service logs
+in as its own user, `wallet`, never as root: `init.sql` gives it `wallet_eventlog` and nothing
+more, and `compose.yaml` and the tests hand that file to the server when it is first made. Each shard is its own server, so each has its own
 `wallet_eventlog`.
 
 ## How the schema gets there

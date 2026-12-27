@@ -1,17 +1,25 @@
 # The databases `make run` starts, and stops when the app stops. Written by
 # scripts/sync-examples.py: the image the tests use, the login and database
 # ekbatan.yaml defaults to.
+#
+# The service logs in as its own user, wallet, never as root. The image makes that
+# user with its own database; init.sql, which the server runs once when it is first
+# made, gives it wallet_eventlog too, the database the first migration creates.
 services:
   mysql-global:
     image: mysql:8.4
     environment:
       MYSQL_ROOT_PASSWORD: ekbatan
+      MYSQL_USER: wallet
+      MYSQL_PASSWORD: wallet
       MYSQL_DATABASE: wallet
       TZ: UTC
     ports:
       - "3306:3306"
+    volumes:
+      - "./src/fastapi_wallet_rest_mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro"
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root", "-pekbatan"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "wallet", "-pwallet"]
       interval: 1s
       timeout: 5s
       retries: 60
@@ -19,12 +27,16 @@ services:
     image: mysql:8.4
     environment:
       MYSQL_ROOT_PASSWORD: ekbatan
+      MYSQL_USER: wallet
+      MYSQL_PASSWORD: wallet
       MYSQL_DATABASE: wallet
       TZ: UTC
     ports:
       - "3307:3306"
+    volumes:
+      - "./src/fastapi_wallet_rest_mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro"
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root", "-pekbatan"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "wallet", "-pwallet"]
       interval: 1s
       timeout: 5s
       retries: 60

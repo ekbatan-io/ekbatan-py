@@ -12,9 +12,11 @@ migration files pass the checks a deploy runs.
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Iterator
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -32,31 +34,71 @@ from .model import NotificationKind
 
 GLOBAL_SHARD = WalletCreateAction.GLOBAL_SHARD
 MEXICO_SHARD = WalletCreateAction.MEXICO_SHARD
-#: The containers' password: a marker no object of the service may show.
+#: The service's own login, `wallet`, has this password: a marker no object of the service may
+#: show.
 SECRET = "Mk-7f3a-SECRET"
+#: root's password. Only the server uses root, to run `init.sql` when it is first made, and so do
+#: the checks below that look at the whole server; the service never does.
+ROOT_PASSWORD = "root-only-to-set-up"
+#: What the server runs once as root when it is first made: `wallet` gets `wallet_eventlog` too.
+INIT_SQL = str(Path(__file__).with_name("init.sql"))
+#: The command-line client inside the image, for the checks that look at the whole server.
+CLIENT = "mysql"
+
+
+def server() -> MySqlContainer:
+    """One server, as compose.yaml describes it. The image makes the service's own login,
+    `wallet`, with its own database; `init.sql` gives it `wallet_eventlog` too, which the first
+    migration creates. The service never logs in as root."""
+    # `dialect=` is the *driver* only - testcontainers prefixes `mysql+` itself.
+    return MySqlContainer(
+        "mysql:8.4",
+        dialect="pymysql",
+        username="wallet",
+        password=SECRET,
+        root_password=ROOT_PASSWORD,
+        dbname="wallet",
+    ).with_volume_mapping(INIT_SQL, "/docker-entrypoint-initdb.d/init.sql", "ro")
 
 
 @pytest.fixture(scope="module")
-def databases() -> Iterator[dict[str, str]]:
-    """Two servers, one per shard, and what fills `ekbatan.yaml`'s placeholders from them."""
-    # `dialect=` is the *driver* only - testcontainers prefixes `mysql+` itself. `username="root"`
-    # because the migrations create the `wallet_eventlog` database beside this one.
-    with (
-        MySqlContainer(
-            "mysql:8.4", dialect="pymysql", username="root", password=SECRET, dbname="wallet"
-        ) as global_server,
-        MySqlContainer(
-            "mysql:8.4", dialect="pymysql", username="root", password=SECRET, dbname="wallet"
-        ) as mexico_server,
-    ):
-        global_url, username, password = split_login(global_server.get_connection_url())
-        mexico_url, _, _ = split_login(mexico_server.get_connection_url())
-        yield {
-            "WALLET_GLOBAL_URL": global_url,
-            "WALLET_MEXICO_URL": mexico_url,
-            "WALLET_DATABASE_USERNAME": username or "",
-            "WALLET_DATABASE_PASSWORD": password or "",
-        }
+def servers() -> Iterator[tuple[MySqlContainer, MySqlContainer]]:
+    """Two servers, one per shard: global and Mexico."""
+    with server() as global_server, server() as mexico_server:
+        yield global_server, mexico_server
+
+
+@pytest.fixture(scope="module")
+def databases(servers: tuple[MySqlContainer, MySqlContainer]) -> dict[str, str]:
+    """What fills `ekbatan.yaml`'s placeholders from the two servers."""
+    global_server, mexico_server = servers
+    global_url, username, password = split_login(global_server.get_connection_url())
+    mexico_url, _, _ = split_login(mexico_server.get_connection_url())
+    return {
+        "WALLET_GLOBAL_URL": global_url,
+        "WALLET_MEXICO_URL": mexico_url,
+        "WALLET_DATABASE_USERNAME": username or "",
+        "WALLET_DATABASE_PASSWORD": password or "",
+    }
+
+
+def as_root(server: MySqlContainer, sql: str) -> list[str]:
+    """`sql` run as root inside the server, one line per row: for the checks that look at the
+    whole server, which the service's own login cannot see."""
+    code, output = server.exec([CLIENT, "-uroot", f"-p{ROOT_PASSWORD}", "-N", "-e", sql])
+    assert code == 0, "the check could not run as root"
+    return [line for line in output.decode().splitlines() if "[Warning]" not in line]
+
+
+def grants_of_wallet(server: MySqlContainer) -> dict[str, str]:
+    """What the service's login may do, as the server lists it: privileges by what they are on.
+    Only the two parts are kept, never the whole line, which on MariaDB holds a password hash."""
+    grants = {}
+    for line in as_root(server, "SHOW GRANTS FOR 'wallet'@'%'"):
+        match = re.match(r"GRANT (.+?) ON (\S+) TO ", line)
+        if match:
+            grants[match.group(2)] = match.group(1)
+    return grants
 
 
 def use(monkeypatch: pytest.MonkeyPatch, databases: dict[str, str]) -> None:
@@ -171,10 +213,13 @@ def test_driver_settings_from_the_configuration_reach_the_database(client: TestC
             assert wait.scalar() == 10, shard
 
 
-def test_the_events_go_to_the_database_ekbatan_yaml_names(client: TestClient) -> None:
+def test_the_events_go_to_the_database_ekbatan_yaml_names(
+    client: TestClient, servers: tuple[MySqlContainer, MySqlContainer]
+) -> None:
     """`ekbatan.yaml` names the event tables' database, `wallet_eventlog`: on MySQL it sits on the
     server beside `wallet`, shared by every database there, so each service names its own. A
-    deposit's event lands in it, and the server has no `eventlog` database at all."""
+    deposit's event lands in it, written by the service's own login, `wallet`, and the server has
+    no `eventlog` database at all."""
     wallet_id = UUID(create_wallet(client, "US", "USD", "0.00")["id"])
     assert deposit(client, wallet_id, "1.00", "bob@example.com").status_code == 200
     database_registry = service_of(client).database_registry
@@ -189,11 +234,27 @@ def test_the_events_go_to_the_database_ekbatan_yaml_names(client: TestClient) ->
             .scalars()
             .all()
         )
-        eventlog_databases = connection.execute(
-            text("SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = 'eventlog'")
-        ).scalar()
+        login = connection.execute(text("SELECT CURRENT_USER()")).scalar()
     assert "WalletMoneyDepositedEvent" in event_types
-    assert eventlog_databases == 0
+    assert login == "wallet@%"
+    assert "eventlog" not in as_root(servers[0], "SHOW DATABASES")
+
+
+def test_the_service_login_has_its_own_database_and_wallet_eventlog_and_nothing_more(
+    servers: tuple[MySqlContainer, MySqlContainer],
+) -> None:
+    """`wallet` may do anything in `wallet` and `wallet_eventlog`, and nothing anywhere else: on
+    every other database it has no right at all, so it cannot create one."""
+    for shard_server in servers:
+        assert grants_of_wallet(shard_server) == {
+            "*.*": "USAGE",
+            "`wallet`.*": "ALL PRIVILEGES",
+            "`wallet_eventlog`.*": "ALL PRIVILEGES",
+        }
+        refused, _ = shard_server.exec(
+            [CLIENT, "-uwallet", f"-p{SECRET}", "-e", "CREATE DATABASE another_service"]
+        )
+        assert refused != 0
 
 
 def test_no_service_object_shows_the_password(
