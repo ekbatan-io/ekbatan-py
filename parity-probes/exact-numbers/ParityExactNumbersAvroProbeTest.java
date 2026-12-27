@@ -53,15 +53,55 @@ class ParityExactNumbersAvroProbeTest {
             }
             """;
 
+    /**
+     * The same event with each decimal in a {@code string} field, as a schema declares a decimal with
+     * no limit on its decimal places, plus one with 300 decimal places and three doubles Jackson
+     * writes as text: NaN, Infinity and -Infinity. Needs a Java transform that takes a number in a
+     * string field and those three texts in a double, which Ekbatan for Java 1.3.2's refuses.
+     */
+    static final String TEXT_PAYLOAD_SCHEMA = """
+            {
+              "type": "record",
+              "name": "AwkwardEvent",
+              "namespace": "wallet.avro",
+              "fields": [
+                {"name": "modelId", "type": "string"},
+                {"name": "modelName", "type": "string"},
+                {"name": "trailingZero", "type": "string"},
+                {"name": "eighteenDecimals", "type": "string"},
+                {"name": "fiftyDecimals", "type": "string"},
+                {"name": "sixtyDigits", "type": "string"},
+                {"name": "tiny", "type": "string"},
+                {"name": "negative", "type": "string"},
+                {"name": "hugeWhole", "type": "string"},
+                {"name": "largestLong", "type": "long"},
+                {"name": "aDouble", "type": "double"},
+                {"name": "text", "type": "string"},
+                {"name": "unlimitedDecimal", "type": "string"},
+                {"name": "notANumber", "type": "double"},
+                {"name": "plusInfinity", "type": "double"},
+                {"name": "minusInfinity", "type": "double"}
+              ]
+            }
+            """;
+
+    @Test
+    void write_the_text_fixture() throws Exception {
+        write(Path.of(System.getenv("EKBATAN_EXACT_PROBE_DIR")), "avro-text", TEXT_PAYLOAD_SCHEMA, "payload-text.json");
+    }
+
     @Test
     void write_the_fixtures() throws Exception {
-        var root = Path.of(System.getenv("EKBATAN_EXACT_PROBE_DIR"));
-        var out = root.resolve("avro");
+        write(Path.of(System.getenv("EKBATAN_EXACT_PROBE_DIR")), "avro", PAYLOAD_SCHEMA, "payload.json");
+    }
+
+    static void write(Path root, String folder, String payloadSchemaText, String payloadFile) throws Exception {
+        var out = root.resolve(folder);
         Files.createDirectories(out);
         var envelope = Path.of(System.getProperty("ekbatan.actionEventSchema"));
         Files.copy(envelope, out.resolve("ActionEvent.avsc"), StandardCopyOption.REPLACE_EXISTING);
         var payloadSchema = out.resolve("AwkwardEvent.avsc");
-        Files.writeString(payloadSchema, PAYLOAD_SCHEMA);
+        Files.writeString(payloadSchema, payloadSchemaText);
 
         var transform = new OutboxToAvroTransform<SourceRecord>();
         transform.configure(Map.of(
@@ -69,7 +109,7 @@ class ParityExactNumbersAvroProbeTest {
                 OutboxToAvroTransform.SCHEMAS_CONFIG, "wallet.avro.AwkwardEvent:" + payloadSchema));
 
         var params = Files.readString(root.resolve("input/params.json"));
-        var payload = Files.readString(root.resolve("input/payload.json"));
+        var payload = Files.readString(root.resolve("input/" + payloadFile));
         var row = row(params, payload);
         var envelopeSchema = SchemaBuilder.struct()
                 .name("debezium.Envelope")

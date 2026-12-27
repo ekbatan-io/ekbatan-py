@@ -10,12 +10,14 @@ character. The row's `payload` and `action_params` are the text ekbatan-py write
 
 | probe | runs | writes, under `$EKBATAN_EXACT_PROBE_DIR` |
 | --- | --- | --- |
-| `ParityExactNumbersAvroProbeTest.java` | `OutboxToAvroTransform` on the row | `avro/`: `awkward.bin`, the payload schema `AwkwardEvent.avsc` (each decimal with a schema it fits exactly), and the envelope schema `ActionEvent.avsc` |
+| `ParityExactNumbersAvroProbeTest.java` | `OutboxToAvroTransform` on the row | `avro/`: `awkward.bin`, the payload schema `AwkwardEvent.avsc` (each decimal with a schema it fits exactly), and the envelope schema `ActionEvent.avsc`; `avro-text/`: the same from `input/payload-text.json`, the event plus a decimal with 300 decimal places and NaN, Infinity and -Infinity doubles, with each decimal a `string` field |
 | `ParityExactNumbersProtobufProbeTest.java` | `OutboxToProtobufTransform` on the row | `protobuf/`: `awkward.bin`, the payload descriptor set `AwkwardEvent.desc` (each decimal a `string` field), and the envelope's `ActionEvent.desc` |
 
 The fixtures were written by a Java working tree whose Avro transform reads a payload's numbers
 exactly; Ekbatan for Java 1.3.2's reads them as doubles, and its message would hold the rounded
-values these tests refuse.
+values these tests refuse. `avro-text/` needs a Java working tree whose Avro transform puts a
+number into a `string` field as its text and takes NaN and Infinity in a `double`, as the Protobuf
+transform does (2026-12-27); 1.3.2's refuses that row.
 
 ## Running them
 
@@ -40,6 +42,7 @@ rm $SMT/avro/src/test/java/io/ekbatan/events/streaming/debeziumsmt/avro/ParityEx
    $SMT/protobuf/src/test/java/io/ekbatan/events/streaming/debeziumsmt/protobuf/ParityExactNumbersProtobufProbeTest.java
 ```
 
-Then copy `awkward.bin` and `AwkwardEvent.avsc` from `$OUT/avro`, and `awkward.bin` and
-`AwkwardEvent.desc` from `$OUT/protobuf`, over `tests/fixtures/streaming/exact-numbers/avro` and
-`.../protobuf` here. The envelope files are the ones `tests/fixtures/streaming/` already holds.
+Then copy `awkward.bin` and `AwkwardEvent.avsc` from `$OUT/avro` and `$OUT/avro-text`, and
+`awkward.bin` and `AwkwardEvent.desc` from `$OUT/protobuf`, over
+`tests/fixtures/streaming/exact-numbers/avro`, `.../avro-text` and `.../protobuf` here. The
+envelope files are the ones `tests/fixtures/streaming/` already holds.

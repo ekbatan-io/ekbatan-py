@@ -12,6 +12,7 @@ control character: none may change on the way to a consumer.
 from __future__ import annotations
 
 import json
+import math
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -110,3 +111,53 @@ def test_protobuf_keeps_every_number_a_string_field_holds() -> None:
     assert payload.largest_long == 9223372036854775807
     assert payload.a_double == 0.1
     assert payload.text == TEXT
+
+
+#: The `avro-text` message: the same event, with each decimal in a `string` field, as a schema
+#: declares a decimal with no limit on its decimal places, plus one with 300 decimal places. Java's
+#: transform puts the number's own text there, the text a Protobuf `string` field holds.
+AS_TEXT: dict[str, str] = {
+    "trailingZero": "120.50",
+    "eighteenDecimals": "0.123456789012345678",
+    "fiftyDecimals": "3.14159265358979323846264338327950288419716939937510",
+    "sixtyDigits": "123456789012345678901234567890.123456789012345678901234567890",
+    "tiny": "1E-7",
+    "negative": "-0.01",
+    "hugeWhole": "1180591620717411303424",
+    "unlimitedDecimal": "0." + "1234567890" * 30,
+}
+
+
+def test_the_text_probe_input_is_the_awkward_event_and_more() -> None:
+    payload = (FIXTURES / "input" / "payload-text.json").read_text(encoding="utf-8")
+    for key, text in AS_TEXT.items():
+        assert f'"{key}":{text}' in payload, key
+    for key, text in {
+        "notANumber": "NaN",
+        "plusInfinity": "Infinity",
+        "minusInfinity": "-Infinity",
+    }.items():
+        assert f'"{key}":"{text}"' in payload, key
+
+
+def test_avro_string_fields_keep_each_numbers_text() -> None:
+    event = ActionEvent.from_avro((FIXTURES / "avro-text" / "awkward.bin").read_bytes())
+    assert isinstance(event.payload, bytes)
+    schema = json.loads((FIXTURES / "avro-text" / "AwkwardEvent.avsc").read_text())
+    payload = read_avro_payload(event.payload, schema)
+    # A string field is text: the number's own text, as written - the same as Protobuf's.
+    for key, text in AS_TEXT.items():
+        assert_exact(payload[key], text, f"payload.{key}")
+    assert payload["largestLong"] == 9223372036854775807
+    assert payload["aDouble"] == 0.1
+    assert payload["text"] == TEXT
+
+
+def test_avro_doubles_hold_nan_and_infinity() -> None:
+    event = ActionEvent.from_avro((FIXTURES / "avro-text" / "awkward.bin").read_bytes())
+    assert isinstance(event.payload, bytes)
+    schema = json.loads((FIXTURES / "avro-text" / "AwkwardEvent.avsc").read_text())
+    payload = read_avro_payload(event.payload, schema)
+    assert isinstance(payload["notANumber"], float) and math.isnan(payload["notANumber"])
+    assert payload["plusInfinity"] == math.inf
+    assert payload["minusInfinity"] == -math.inf

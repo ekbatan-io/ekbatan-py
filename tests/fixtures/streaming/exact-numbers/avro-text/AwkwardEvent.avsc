@@ -1,0 +1,23 @@
+{
+  "type": "record",
+  "name": "AwkwardEvent",
+  "namespace": "wallet.avro",
+  "fields": [
+    {"name": "modelId", "type": "string"},
+    {"name": "modelName", "type": "string"},
+    {"name": "trailingZero", "type": "string"},
+    {"name": "eighteenDecimals", "type": "string"},
+    {"name": "fiftyDecimals", "type": "string"},
+    {"name": "sixtyDigits", "type": "string"},
+    {"name": "tiny", "type": "string"},
+    {"name": "negative", "type": "string"},
+    {"name": "hugeWhole", "type": "string"},
+    {"name": "largestLong", "type": "long"},
+    {"name": "aDouble", "type": "double"},
+    {"name": "text", "type": "string"},
+    {"name": "unlimitedDecimal", "type": "string"},
+    {"name": "notANumber", "type": "double"},
+    {"name": "plusInfinity", "type": "double"},
+    {"name": "minusInfinity", "type": "double"}
+  ]
+}
