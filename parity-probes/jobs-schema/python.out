@@ -1,0 +1,41 @@
+PROBE pg.without.rows_in_default: ekbatan-event-fanout,ekbatan-event-handling
+PROBE pg.without.orders_event_handled: yes
+PROBE pg.without.billing_event_handled: no
+PROBE pg.with.rows_in_default: -
+PROBE pg.with.rows_in_orders_jobs: ekbatan-event-fanout,ekbatan-event-handling
+PROBE pg.with.rows_in_billing_jobs: ekbatan-event-fanout,ekbatan-event-handling
+PROBE pg.with.orders_event_handled: yes
+PROBE pg.with.billing_event_handled: yes
+PROBE pg.without.orders_report_deleted_by_billing: yes
+PROBE pg.with.orders_report_kept: yes
+PROBE pg.only_named.start_without_setting: fails
+PROBE pg.only_named.start_with_setting: ok
+PROBE pg.rule.message: schema must be 1 to 63 lowercase letters, digits or underscores, not starting with a digit; got 'Orders'
+PROBE mysql.without.rows_in_default: ekbatan-event-fanout,ekbatan-event-handling
+PROBE mysql.without.orders_event_handled: yes
+PROBE mysql.without.billing_event_handled: no
+PROBE mysql.with.rows_in_default: -
+PROBE mysql.with.rows_in_orders_jobs: ekbatan-event-fanout,ekbatan-event-handling
+PROBE mysql.with.rows_in_billing_jobs: ekbatan-event-fanout,ekbatan-event-handling
+PROBE mysql.with.orders_event_handled: yes
+PROBE mysql.with.billing_event_handled: yes
+PROBE mysql.without.orders_report_deleted_by_billing: yes
+PROBE mysql.with.orders_report_kept: yes
+PROBE mysql.only_named.start_without_setting: fails
+PROBE mysql.only_named.start_with_setting: ok
+PROBE mysql.rule.message: schema must be 1 to 63 lowercase letters, digits or underscores, not starting with a digit; got 'Orders'
+PROBE mariadb.without.rows_in_default: ekbatan-event-fanout,ekbatan-event-handling
+PROBE mariadb.without.orders_event_handled: yes
+PROBE mariadb.without.billing_event_handled: no
+PROBE mariadb.with.rows_in_default: -
+PROBE mariadb.with.rows_in_orders_jobs: ekbatan-event-fanout,ekbatan-event-handling
+PROBE mariadb.with.rows_in_billing_jobs: ekbatan-event-fanout,ekbatan-event-handling
+PROBE mariadb.with.orders_event_handled: yes
+PROBE mariadb.with.billing_event_handled: yes
+PROBE mariadb.without.orders_report_deleted_by_billing: yes
+PROBE mariadb.with.orders_report_kept: yes
+PROBE mariadb.only_named.start_without_setting: fails
+PROBE mariadb.only_named.start_with_setting: ok
+PROBE mariadb.rule.message: schema must be 1 to 63 lowercase letters, digits or underscores, not starting with a digit; got 'Orders'
+PROBE sqlite.with.rows_in_default: ekbatan-event-fanout,ekbatan-event-handling
+PROBE sqlite.with.orders_event_handled: yes
