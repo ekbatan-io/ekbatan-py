@@ -78,6 +78,7 @@ from .config import (
 from .distributedjobs.config import JobsConfig
 from .errors import ValidationError
 from .events.config import HandlingConfig, LocalEventHandlerConfig
+from .schema import _checked_eventlog_schema
 from .sharding import ShardIdentifier, UnknownShardPolicy
 
 __all__ = ["EkbatanConfig", "load_ekbatan_config", "load_sharding_config"]
@@ -719,10 +720,24 @@ def _local_event_handler(node: Any, path: str) -> LocalEventHandlerConfig:
 
 
 def _jobs(node: Any, path: str) -> JobsConfig:
-    entries = _entries(node, path, {"polling_interval", "heartbeat_interval", "shutdown_max_wait"})
-    given = {
-        canonical: _duration(value, f"{path}.{key}") for canonical, (key, value) in entries.items()
+    entries = _entries(
+        node, path, {"polling_interval", "heartbeat_interval", "shutdown_max_wait", "schema"}
+    )
+    given: dict[str, Any] = {
+        canonical: _duration(value, f"{path}.{key}")
+        for canonical, (key, value) in entries.items()
+        if canonical != "schema"
     }
+    if "schema" in entries:
+        schema_key, schema = entries["schema"]
+        where = f"{path}.{schema_key}"
+        try:
+            given["schema"] = _checked_eventlog_schema(_text(schema, where), "schema")
+        except ValidationError as error:
+            message = str(error)
+            if message.startswith(where):
+                raise
+            raise ValidationError(f"{where}: {message}") from None
     return _validated(path, lambda: JobsConfig(**given))
 
 

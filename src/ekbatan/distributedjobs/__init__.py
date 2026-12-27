@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, Self
 
 from db_scheduler.builder import DEFAULT_POLLING_INTERVAL, SchedulerBuilder, create
 from db_scheduler.clock import SettableClock
+from db_scheduler.jdbc.schema import DEFAULT_TABLE_NAME
 from db_scheduler.scheduled_execution import ScheduledExecutionsFilter
 from db_scheduler.scheduler import Scheduler
 from db_scheduler.task import ExecutionContext
@@ -35,6 +36,7 @@ from .._guards import refuse_if_forked
 from .._logtext import java_list
 from ..errors import ValidationError
 from ..persistence import DataSource, _taken
+from ..schema import _checked_eventlog_schema
 from . import _shutdown
 from .config import JobsConfig, JobsConfigBuilder
 
@@ -377,6 +379,7 @@ class JobRegistryBuilder:
         "_poll_interval",
         "_register_shutdown_hook",
         "_scheduler_customizer",
+        "_schema",
         "_shutdown_max_wait",
         "_workers",
     )
@@ -390,6 +393,7 @@ class JobRegistryBuilder:
         self._scheduler_customizer: Callable[[SchedulerBuilder], None] | None = None
         self._workers: int | None = None
         self._register_shutdown_hook = True
+        self._schema: str | None = None
 
     def data_source(self, data_source: DataSource) -> Self:
         """The database db-scheduler will poll - Java's ``connectionProvider``. Required.
@@ -456,6 +460,23 @@ class JobRegistryBuilder:
     def shutdown_max_wait(self, duration: timedelta) -> Self:
         """How long :meth:`JobRegistry.stop` waits for in-flight executions before giving up."""
         self._shutdown_max_wait = duration
+        return self
+
+    def schema(self, schema: str | None) -> Self:
+        """The schema the jobs table is in: ``<schema>.scheduled_tasks``, a schema on PostgreSQL
+        and a database on MySQL and MariaDB. ``None``, the default, leaves the table unqualified,
+        so it is wherever the data source's connection finds ``scheduled_tasks``.
+
+        Set it when several services share one database. Each service's jobs, Ekbatan's two
+        event jobs among them, then have a table of their own: the event jobs have the same
+        names in every service, so in one shared table they are one row for all of them, and a
+        scheduler deletes the rows of jobs it does not know after fourteen days.
+
+        1 to 63 lowercase letters, digits or underscores, not starting with a digit. The schema
+        and the table are the application's own migration's to make. No effect on SQLite, where
+        the table is the file's own.
+        """
+        self._schema = None if schema is None else _checked_eventlog_schema(schema, "schema")
         return self
 
     def workers(self, count: int) -> Self:
@@ -542,7 +563,17 @@ class JobRegistryBuilder:
             self.heartbeat_interval(config.heartbeat_interval)
         if config.shutdown_max_wait is not None:
             self.shutdown_max_wait(config.shutdown_max_wait)
+        if config.schema is not None:
+            self.schema(config.schema)
         return self
+
+    def _table_name(self) -> str | None:
+        """``<schema>.scheduled_tasks`` when a schema is set and the database has schemas;
+        otherwise ``None``, leaving db-scheduler's own name."""
+        assert self._data_source is not None  # _prepare refuses otherwise
+        if self._schema is None or self._data_source.sqlalchemy_engine.dialect.name == "sqlite":
+            return None
+        return f"{self._schema}.{DEFAULT_TABLE_NAME}"
 
     def build_manual(self, clock: SettableClock | None = None) -> ManualJobRegistry:
         """A registry with the threads and the clock taken out. **For tests.**
@@ -569,6 +600,9 @@ class JobRegistryBuilder:
             .heartbeat_interval(self._heartbeat_interval)
             .polling_interval(self._poll_interval)
         )
+        table_name = self._table_name()
+        if table_name is not None:
+            builder.table_name(table_name)
         if self._scheduler_customizer is not None:
             self._scheduler_customizer(builder)
         # Never under the hook: a test that starts a manual registry and forgets it should not
@@ -659,6 +693,9 @@ class JobRegistryBuilder:
         )
         if self._shutdown_max_wait is not None:
             builder.shutdown_max_wait(self._shutdown_max_wait)
+        table_name = self._table_name()
+        if table_name is not None:
+            builder.table_name(table_name)
         if self._scheduler_customizer is not None:
             self._scheduler_customizer(builder)
 

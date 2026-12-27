@@ -13,6 +13,10 @@ always db-scheduler's:
                         rather than 30 minutes. See ``JobRegistryBuilder.heartbeat_interval``
                         for why.
     shutdown_max_wait   db-scheduler's 30 minutes.
+    schema              none: the jobs table is ``scheduled_tasks`` wherever the jobs pool's
+                        connection finds it - on PostgreSQL its search path (``public``), on
+                        MySQL and MariaDB the database its URL names. A name puts it in that
+                        schema instead: ``<schema>.scheduled_tasks``. No effect on SQLite.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from datetime import timedelta
 from typing import Self
 
 from ..errors import ValidationError
+from ..schema import _checked_eventlog_schema
 
 __all__ = ["JobsConfig", "JobsConfigBuilder"]
 
@@ -57,11 +62,17 @@ class JobsConfig:
     polling_interval: timedelta | None = None
     heartbeat_interval: timedelta | None = None
     shutdown_max_wait: timedelta | None = None
+    #: The schema the jobs table is in - a schema on PostgreSQL, a database on MySQL and MariaDB
+    #: - or ``None`` for wherever the jobs pool's connection finds ``scheduled_tasks``. Set it
+    #: when several services share one database, so each one's jobs are in a table of its own.
+    schema: str | None = None
 
     def __post_init__(self) -> None:
         _require_positive(self.polling_interval, "ekbatan.jobs.polling-interval")
         _require_positive(self.heartbeat_interval, "ekbatan.jobs.heartbeat-interval")
         _require_non_negative(self.shutdown_max_wait, "ekbatan.jobs.shutdown-max-wait")
+        if self.schema is not None:
+            _checked_eventlog_schema(self.schema, "schema")
 
     @classmethod
     def defaults(cls) -> JobsConfig:
@@ -76,12 +87,13 @@ class JobsConfig:
 class JobsConfigBuilder:
     """Fluent builder for :class:`JobsConfig`."""
 
-    __slots__ = ("_heartbeat_interval", "_polling_interval", "_shutdown_max_wait")
+    __slots__ = ("_heartbeat_interval", "_polling_interval", "_schema", "_shutdown_max_wait")
 
     def __init__(self) -> None:
         self._polling_interval: timedelta | None = None
         self._heartbeat_interval: timedelta | None = None
         self._shutdown_max_wait: timedelta | None = None
+        self._schema: str | None = None
 
     def polling_interval(self, polling_interval: timedelta | None) -> Self:
         self._polling_interval = polling_interval
@@ -95,9 +107,15 @@ class JobsConfigBuilder:
         self._shutdown_max_wait = shutdown_max_wait
         return self
 
+    def schema(self, schema: str | None) -> Self:
+        """The schema the jobs table is in - see :attr:`JobsConfig.schema`."""
+        self._schema = schema
+        return self
+
     def build(self) -> JobsConfig:
         return JobsConfig(
             polling_interval=self._polling_interval,
             heartbeat_interval=self._heartbeat_interval,
             shutdown_max_wait=self._shutdown_max_wait,
+            schema=self._schema,
         )

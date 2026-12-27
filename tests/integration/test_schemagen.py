@@ -597,6 +597,33 @@ def test_another_schema_is_noted_and_generated_when_named(
     assert module.WIDGETS.schema is None
 
 
+def test_the_jobs_table_in_a_schema_of_its_own_is_built_there(
+    tmp_path: Path, backend: Backend, dialect: str
+) -> None:
+    """``ekbatan.jobs.schema``: an application whose ``scheduled_tasks`` is in a schema of its
+    own lists that schema in ``schemas``, and gets the framework's table in it - built, not
+    reflected, as in the connection's own schema."""
+    from fixtures.jobs_schema import in_schema, scheduled_tasks_statements
+
+    if dialect == "sqlite":
+        pytest.skip("SQLite has no schemas")
+    jobs = f"jobs_{uuid.uuid4().hex[:8]}"
+    create = "SCHEMA" if dialect == "postgres" else "DATABASE"
+    table = [in_schema(s, jobs) + ";" for s in scheduled_tasks_statements(dialect)]
+    sql = APP[_family(dialect)] + "\n".join([f"CREATE {create} {jobs};", *table]) + "\n"
+    out = tmp_path / "app" / "schema.py"
+    generate(
+        migrations(tmp_path / "m", sql),
+        out,
+        url=fresh(backend),
+        config=SchemagenConfig(schemas=(jobs,)),
+    )
+
+    assert f'scheduled_tasks_table(metadata, schema="{jobs}")' in out.read_text()
+    built = getattr(load(out), f"{jobs.upper()}_SCHEDULED_TASKS")
+    assert (built.schema, built.name) == (jobs, "scheduled_tasks")
+
+
 # -- forced types, end to end ------------------------------------------------------------------
 
 
