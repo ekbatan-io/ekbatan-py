@@ -2013,6 +2013,36 @@ the migration tool untouched, no effect on SQLite. The calls the ledger left to 
    application that sets the name in its file doesn't leave its handler or jobs registry on
    `eventlog`.
 
+## The jobs table's schema (EKB-0653-)
+
+Built to the cross-port ledger in ekbatan-rs (`docs/JOBS-SCHEMA-LEDGER.md`): `schema` under
+`ekbatan.jobs`, `JobsConfig.schema`, `JobsConfig.builder().schema()`, `job_registry().schema()`,
+the ledger's rule and message, no migration placeholders, no effect on SQLite. The calls the
+ledger left to this port:
+
+1. **db-scheduler's `table_name` splits one dot into the schema and the table**
+   (`jdbc/schema.py`). Java writes the name into its SQL as it is, so the database reads
+   `orders_jobs.scheduled_tasks` as a table in a schema; SQLAlchemy quotes a name as one
+   identifier, so the port failed on it (`relation "orders_jobs.scheduled_tasks" does not exist`).
+   Only exactly one dot with text on both sides is split; any other name stays one name, as
+   before. The index names are built from the table's name alone, since an index lives in its
+   table's schema. Checked against Java db-scheduler 16.12.0 by
+   `db-scheduler/scripts/table-name-oracle/run.sh`. Not taken: a separate `schema` setting on the
+   port's builder, which Java's has not.
+2. **SQLite ignores the setting silently**, in `build()` and `build_manual()`, by the data
+   source's dialect, so one config file serves a test on SQLite (ledger decision 6).
+3. **A customizer's own `table_name` still wins**: `customize_scheduler` runs last, as for every
+   other scheduler setting.
+4. **schemagen is unchanged.** It already builds `scheduled_tasks_table(metadata, schema="...")`
+   when the table is read from a schema listed in `schemas`; a test now shows it on PostgreSQL,
+   MySQL and MariaDB.
+5. **`emit_ddl` does not write `CREATE SCHEMA` for the jobs table**, as it does for the event
+   tables; the docs show the line in the app's migration (ledger decision 7). Extending it would
+   be a small change if wanted.
+6. **The start-up checks name the table** they looked in, `scheduled_tasks` or
+   `<schema>.scheduled_tasks`, matching Java's new wording; the name is taken from the built
+   scheduler, so a customizer's own name is the one shown.
+
 ## Open items, group 1 (EKB-0645-)
 
 The user's go-ahead on 2026-12-26 for group 1 of the cross-port open items

@@ -858,6 +858,12 @@ right to create that database and to use it - which `init.sql` gives the `wallet
 
 </div>
 
+`V0002__scheduled_tasks.sql` creates the table without a schema, so the jobs use the one in the
+service's own place: `public` on PostgreSQL, the `wallet` database on MySQL and MariaDB. That is
+right for a service with a database of its own. Services that share one database each give their
+jobs a schema of their own with `schema` under `jobs` in `ekbatan.yaml` - see
+[Services sharing one database](/reference/tables/scheduled-tasks/#services-sharing-one-database).
+
 <div data-db="pg">
 
 <CodeBlock filename="src/wallet/migrations/V0001__eventlog.sql" language="sql" shadow="default" code={pg_V0001__eventlog_sql} />

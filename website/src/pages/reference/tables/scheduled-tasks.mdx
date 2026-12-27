@@ -8,6 +8,8 @@ lead: "The table distributed jobs run on. Optional: needed only if you use distr
 **Needed when:** you use distributed jobs, or the in-process event handler.
 **Written by:** db-scheduler.
 **Built by:** `ekbatan.schema.scheduled_tasks_table(metadata, name="scheduled_tasks", schema=None)`.
+**Where:** used without a schema, unless `ekbatan.jobs.schema` names one; see
+[Services sharing one database](#services-sharing-one-database).
 
 This table is **owned by [db-scheduler](https://github.com/kagkarlsson/db-scheduler)**, the
 scheduling library the jobs run on, not by this framework. The job registry is a thin layer over
@@ -78,6 +80,131 @@ whole seconds.
 
 The three indexes are the same on every database; [Indexes](#indexes) says what the priority one
 is for.
+
+## Services sharing one database
+
+By default the table is used without a schema, so it is whichever `scheduled_tasks` the jobs
+pool's connection finds: on PostgreSQL the one in `public` (the connection's search path), on
+MySQL and MariaDB the one in the database the URL names. One service per database needs nothing
+more.
+
+Several services that share one database need a table each. Set `schema` when:
+
+- several services share one PostgreSQL database, each in a schema of its own;
+- several services share one MySQL or MariaDB database.
+
+In one shared table, each service's scheduler meets the other services' rows, and three things go
+wrong:
+
+- Ekbatan's two event jobs, `ekbatan-event-fanout` and `ekbatan-event-handling`, have the same
+  names in every service, so all the services share one row of each. The service that starts
+  first runs them, and the other services' events are never handed to their handlers.
+- A scheduler that meets a row of a job it doesn't know deletes it after 14 days, so each service
+  deletes the other services' jobs.
+- Every service's jobs are mixed in one table.
+
+Name the schema in the config file:
+
+```yaml
+ekbatan:
+  jobs:
+    schema: orders_jobs
+```
+
+and give the registry the jobs settings, as for the other jobs settings:
+
+```python
+from ekbatan.config_files import load_ekbatan_config
+from ekbatan.distributedjobs import job_registry
+
+ekbatan = load_ekbatan_config("ekbatan.yaml")
+jobs = job_registry().with_config(ekbatan.jobs).data_source(jobs_data_source)
+```
+
+Or set it in code, on the registry's builder or on `JobsConfig`:
+
+```python
+from ekbatan.distributedjobs import JobsConfig, job_registry
+
+jobs = job_registry().schema("orders_jobs").data_source(jobs_data_source)
+config = JobsConfig.builder().schema("orders_jobs").build()
+```
+
+Whichever the builder is given last wins, as for the other jobs settings. Every job of the service
+then uses `orders_jobs.scheduled_tasks`, the event jobs included.
+
+- The name is 1 to 63 lowercase letters, digits or underscores, not starting with a digit.
+  Anything else stops startup:
+  `schema must be 1 to 63 lowercase letters, digits or underscores, not starting with a digit; got 'Orders'`.
+  From a config file, the message starts with the file and the key, `ekbatan.jobs.schema`.
+- Ekbatan creates nothing. Your own migration creates the schema and the table
+  ([below](#creating-it-in-your-migrations)).
+- Left out, nothing changes: the table is used without a schema, as above.
+- On SQLite the setting has no effect: the table is plain `scheduled_tasks` in the file.
+- [schemagen](/reference/schemagen/) builds the table in the schema when the schema is listed in its
+  `schemas` setting.
+
+### Creating it in your migrations
+
+On PostgreSQL:
+
+```sql
+CREATE SCHEMA IF NOT EXISTS orders_jobs;
+
+CREATE TABLE orders_jobs.scheduled_tasks (
+    -- the columns above
+);
+
+CREATE INDEX scheduled_tasks_execution_time_idx ON orders_jobs.scheduled_tasks (execution_time);
+CREATE INDEX scheduled_tasks_last_heartbeat_idx ON orders_jobs.scheduled_tasks (last_heartbeat);
+CREATE INDEX scheduled_tasks_priority_execution_time_idx
+    ON orders_jobs.scheduled_tasks (priority, execution_time);
+```
+
+On MySQL and MariaDB the schema is a database: the migration starts with
+`CREATE DATABASE IF NOT EXISTS orders_jobs;`, and a login other than root needs
+`GRANT ALL PRIVILEGES ON orders_jobs.* TO 'orders'@'%';`. The table and its indexes are the same
+as above, with `orders_jobs.` in front of the table's name.
+
+`emit_ddl` writes the table and its indexes for a table declared in the schema; the
+`CREATE SCHEMA` or `CREATE DATABASE` line is yours to add:
+
+```python
+from sqlalchemy import MetaData
+
+from ekbatan.migrations import emit_ddl
+from ekbatan.schema import scheduled_tasks_table
+
+metadata = MetaData()
+scheduled_tasks_table(metadata, schema="orders_jobs")
+print(emit_ddl(metadata, "postgresql"))  # CREATE TABLE orders_jobs.scheduled_tasks (...
+```
+
+### Moving an existing table
+
+If the service already runs its jobs on a shared `scheduled_tasks`, it moves to a table of its own
+in a new migration, shipped together with the setting.
+
+- **Other services still use the old table:** create the new one, as above, and leave the old one
+  to them. The new table can start empty: the registry writes each recurring job's row when it
+  starts. One-time executions still waiting in the old table are not moved; copy them across first
+  if you need them.
+- **No other service uses it:** stop every running copy of the service, then move the table. On
+  PostgreSQL:
+
+  ```sql
+  CREATE SCHEMA IF NOT EXISTS orders_jobs;
+  ALTER TABLE scheduled_tasks SET SCHEMA orders_jobs;
+  ```
+
+  On MySQL and MariaDB:
+
+  ```sql
+  CREATE DATABASE IF NOT EXISTS orders_jobs;
+  RENAME TABLE scheduled_tasks TO orders_jobs.scheduled_tasks;
+  ```
+
+  Rows and indexes move with the table, and the registry carries on from the rows it finds there.
 
 ## Columns
 

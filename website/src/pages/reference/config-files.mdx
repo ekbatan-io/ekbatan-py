@@ -206,7 +206,7 @@ ekbatan:
 |---|---|---|
 | `namespace` | `ekbatan.namespace` | `default` |
 | `sharding` | `ShardingConfig` | refused: it is required |
-| `jobs` | `JobsConfig`: `polling-interval`, `heartbeat-interval`, `shutdown-max-wait` | framework defaults |
+| `jobs` | `JobsConfig`: `polling-interval`, `heartbeat-interval`, `shutdown-max-wait`, `schema` | framework defaults; no schema: the jobs table is used without one |
 | `local-event-handler` | `LocalEventHandlerConfig`: `fanout-poll-delay`, `fanout-batch-size`, `handling-poll-delay`, `handling-batch-size`, `handling-max-backoff-cap`, `handling-retention-window`, `handling-handler-timeout`, `handling-handler-timeout-enabled`, `handling.enabled` | framework defaults; handling off; the handler time limit 1 minute and on |
 
 - **Durations are ISO-8601 text**: `PT10S` (10 seconds), `PT0.5S`, `PT5M` (5 minutes), `P1DT2H`

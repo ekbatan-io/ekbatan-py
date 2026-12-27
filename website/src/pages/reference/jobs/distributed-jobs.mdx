@@ -261,6 +261,27 @@ cannot parse the generic form, `OFFSET 0 ROWS FETCH FIRST n ROWS ONLY`. The sche
 right one from the data source's URL, without connecting. So a scheduler started before its
 database is reachable still sends the right query once the database is up.
 
+### Services sharing one database
+
+The jobs table, `scheduled_tasks`, is used without a schema: on PostgreSQL the one in `public`, on
+MySQL and MariaDB the one in the database the URL names. When several services share one
+database, each needs a table of its own. Name a schema for it:
+
+```yaml
+ekbatan:
+  jobs:
+    schema: orders_jobs
+```
+
+or in code, `job_registry().schema("orders_jobs")`. Every job of the service, the event jobs
+included, then uses `orders_jobs.scheduled_tasks`. Without it, the services' schedulers share one
+table: the event jobs have the same names in every service, so only the service that starts first
+hands events to its handlers, and each scheduler deletes the other services' jobs after 14 days.
+
+Your migration creates the schema and the table. On SQLite the setting has no effect.
+[`scheduled_tasks`](/reference/tables/scheduled-tasks/#services-sharing-one-database) has the
+migration, the name rule, and how to move an existing table.
+
 ## Letting running jobs finish when the process stops: on by default
 
 A process that stops while a job is running should let the job finish first, rather than cut it
@@ -376,7 +397,8 @@ execution time, which instance currently holds the job, and its heartbeat. Which
 claims the row runs the job; the rest do not.
 
 The table is db-scheduler's, unchanged. [`scheduled_tasks`](/reference/tables/scheduled-tasks/)
-lists every column and the DDL for each database. `scheduled_tasks_table(metadata)` builds it as
+lists every column and the DDL for each database. Services sharing one database give it a schema
+each ([above](#services-sharing-one-database)). `scheduled_tasks_table(metadata)` builds it as
 a SQLAlchemy table:
 
 ```python
