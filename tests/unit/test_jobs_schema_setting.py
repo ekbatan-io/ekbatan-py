@@ -228,3 +228,78 @@ def test_a_name_in_a_file_that_is_not_text_is_refused(tmp_path: Path) -> None:
 def test_the_file_s_setting_reaches_the_table(tmp_path: Path) -> None:
     jobs = load(tmp_path, "e.yaml", yaml_of({"schema": "orders_jobs"})).jobs
     assert the_table(PG, lambda b: b.with_config(jobs)) == ("orders_jobs", "scheduled_tasks")
+
+
+# -- the start-up checks name the table ------------------------------------------------------
+
+
+class _RegisteredNothing:
+    """A scheduler whose start wrote no row, as when the table is missing."""
+
+    def start(self) -> None: ...
+
+    def get_scheduled_executions_for_task(self, name, data_class=None, filter=None):
+        return []
+
+
+class _CannotCheck(_RegisteredNothing):
+    def get_scheduled_executions_for_task(self, name, data_class=None, filter=None):
+        raise RuntimeError("no such table")
+
+
+@pytest.mark.parametrize(
+    ("configure", "table"),
+    [
+        (lambda b: b, "scheduled_tasks"),
+        (lambda b: b.schema("orders_jobs"), "orders_jobs.scheduled_tasks"),
+    ],
+    ids=["left-out", "set"],
+)
+def test_a_failed_start_names_the_table(configure, table: str) -> None:
+    from ekbatan.distributedjobs import JobRegistry
+
+    built = configure(
+        job_registry().data_source(DataSource.from_config(DataSourceConfig(url=PG)))
+    ).with_job(Report())
+    registry = built.register_shutdown_hook(False).build()
+    assert registry._table == table  # type: ignore[attr-defined]
+
+    nothing = JobRegistry(
+        _RegisteredNothing(),  # type: ignore[arg-type]
+        ["report"],
+        ["report"],
+        register_shutdown_hook=False,
+        table=table,
+    )
+    with pytest.raises(ValidationError) as caught:
+        nothing.start()
+    assert str(caught.value) == (
+        "JobRegistry.start() completed but 1 of 1 job(s) were not registered: ['report']. "
+        f"db-scheduler logs the cause at ERROR during startup - usually a missing {table} "
+        "table, or a database the jobs pool cannot write to. Those jobs would never run."
+    )
+
+    unchecked = JobRegistry(
+        _CannotCheck(),  # type: ignore[arg-type]
+        ["report"],
+        ["report"],
+        register_shutdown_hook=False,
+        table=table,
+    )
+    with pytest.raises(ValidationError) as caught:
+        unchecked.start()
+    assert str(caught.value) == (
+        f"JobRegistry.start() could not verify that its jobs were registered in {table}. "
+        "The scheduler is running but may have no work: ['report']"
+    )
+
+
+def test_on_sqlite_the_message_names_the_file_s_own_table() -> None:
+    registry = (
+        job_registry()
+        .data_source(DataSource.from_config(DataSourceConfig(url=SQLITE)))
+        .with_job(Report())
+        .schema("orders_jobs")
+        .build_manual(SettableClock())
+    )
+    assert registry._table == "scheduled_tasks"  # type: ignore[attr-defined]

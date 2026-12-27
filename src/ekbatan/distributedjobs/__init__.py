@@ -143,6 +143,7 @@ class JobRegistry:
         "_names_requiring_registration",
         "_register_shutdown_hook",
         "_scheduler",
+        "_table",
     )
 
     #: Whether :meth:`start` warns when nothing in the process handles SIGTERM. Off for
@@ -155,8 +156,12 @@ class JobRegistry:
         job_names: Sequence[str],
         names_requiring_registration: Sequence[str],
         register_shutdown_hook: bool = True,
+        table: str = DEFAULT_TABLE_NAME,
     ) -> None:
         self._scheduler = scheduler
+        #: The table the scheduler uses, ``scheduled_tasks`` or ``<schema>.scheduled_tasks``, as
+        #: the start-up checks name it.
+        self._table = table
         #: Acted on in `start()`, not here as Java's is: a registry that was built and never
         #: started has nothing to stop, and no business holding the process's SIGTERM.
         self._register_shutdown_hook = register_shutdown_hook
@@ -233,15 +238,16 @@ class JobRegistry:
             ]
         except Exception as exc:
             raise ValidationError(
-                "JobRegistry.start() could not verify that its jobs were registered. The "
-                f"scheduler is running but may have no work: {self._names_requiring_registration}"
+                "JobRegistry.start() could not verify that its jobs were registered in "
+                f"{self._table}. The scheduler is running but may have no work: "
+                f"{self._names_requiring_registration}"
             ) from exc
         if missing:
             raise ValidationError(
                 f"JobRegistry.start() completed but {len(missing)} of "
                 f"{len(self._names_requiring_registration)} job(s) were not registered: "
                 f"{missing}. db-scheduler logs the cause at ERROR during startup - usually a "
-                f"missing scheduled_tasks table, or a database the jobs pool cannot write to. "
+                f"missing {self._table} table, or a database the jobs pool cannot write to. "
                 f"Those jobs would never run."
             )
 
@@ -608,7 +614,14 @@ class JobRegistryBuilder:
         # Never under the hook: a test that starts a manual registry and forgets it should not
         # have it drained, against a database the suite has already torn down, as the interpreter
         # exits - nor have it take the test run's SIGTERM.
-        return ManualJobRegistry(builder.build(), names, requiring, register_shutdown_hook=False)
+        scheduler = builder.build()
+        return ManualJobRegistry(
+            scheduler,
+            names,
+            requiring,
+            register_shutdown_hook=False,
+            table=_table_of(scheduler),
+        )
 
     def _prepare(self) -> tuple[list[str], list[Any], list[str]]:
         """Validate the jobs and turn them into recurring tasks. Shared by both build paths."""
@@ -699,12 +712,19 @@ class JobRegistryBuilder:
         if self._scheduler_customizer is not None:
             self._scheduler_customizer(builder)
 
+        scheduler = builder.build()
         return JobRegistry(
-            builder.build(),
+            scheduler,
             names,
             names_requiring_registration,
             register_shutdown_hook=self._register_shutdown_hook,
+            table=_table_of(scheduler),
         )
+
+
+def _table_of(scheduler: Any) -> str:
+    """The table a built scheduler uses - a customizer's own name included."""
+    return str(scheduler.scheduler_task_repository.table.fullname)
 
 
 def _run_job(job: DistributedJob, name: str) -> Callable[[Any, ExecutionContext], None]:
