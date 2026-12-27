@@ -100,7 +100,9 @@ consumed**. That consumer can be:
 
 - an in-process handler running in your application (database-backed, restart-safe, any
   instance),
-- a Kafka / Pulsar / RabbitMQ / SQS consumer fed by Debezium or by a publishing handler,
+- a consumer on a broker, fed by Debezium or by a handler that publishes to it - Kafka has
+  been run end to end; Pulsar, RabbitMQ or SQS are expected to work but have not been tested
+  ([Brokers](/reference/types-across-ports/#brokers)),
 - a separate worker process that polls or streams the outbox,
 - or a service-level coordinator that reacts to a committed event and starts the next step.
 
