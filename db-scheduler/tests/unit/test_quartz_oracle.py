@@ -32,7 +32,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from db_scheduler.task.schedule._quartz import QuartzError, compile_quartz
+from db_scheduler.task.schedule._cron_utils import CronError, compile_cron
 
 CASES = Path(__file__).parent / "quartz_cases"
 THROWS = "throws when computing"
@@ -70,9 +70,9 @@ def run(pattern: str, cases: list[Case], throws: bool | None = None) -> list[str
         throws = PROBES[pattern]
     throws = throws or any(case["java"] == "RUNERR" for case in cases)
     try:
-        compiled = compile_quartz(pattern)
+        compiled = compile_cron(pattern, "QUARTZ")
         refusal = None
-    except QuartzError as exc:
+    except CronError as exc:
         compiled, refusal = None, str(exc)
     problems = []
     if refusal is not None and THROWS in refusal and not throws:

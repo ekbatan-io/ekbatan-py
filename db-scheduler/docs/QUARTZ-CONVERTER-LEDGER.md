@@ -19,7 +19,7 @@ refused with a clear error. Never guessed.
 | 2 | Survey cron-utils QUARTZ: what each field accepts and means, by running probes | done - below |
 | 3 | Survey croniter: which Quartz features it reads, and how, by running probes | done - no `L-n`, no `LW`, no mixing `#`/`L` with plain days; its `W` differs at month ends |
 | 4 | Design: the mapping per feature, and the list of what must be refused | done - below |
-| 5 | Build the converter; wire it into `CronSchedule` for QUARTZ | done - `task/schedule/_quartz.py` |
+| 5 | Build the converter; wire it into `CronSchedule` for QUARTZ | done - `task/schedule/_quartz.py`, since `EKB-0650` `_cron_utils.py`, which reads the other four styles too |
 | 6 | Tests: hand-written catalogue per feature, exhaustive sweeps per field, grammar fuzz, many start times; all against the oracle's recorded output | done - below |
 | 7 | Prove the tests bite: break the converter on purpose, see them fail | done - below |
 | 8 | Docs: `PORTING.md`, the Dracula row, DECISIONS | done |

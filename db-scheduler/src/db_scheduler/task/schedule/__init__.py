@@ -17,7 +17,7 @@ from datetime import tzinfo as datetime_tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .. import ExecutionComplete
-from ._quartz import QuartzCron, QuartzError, compile_quartz
+from ._cron_utils import CompiledCron, CronError, compile_cron
 
 __all__ = [
     "NEVER",
@@ -290,18 +290,17 @@ class CronStyle(enum.Enum):
 class CronSchedule(Schedule):
     """A cron pattern, in a named zone. `-` means disabled.
 
-    croniter stands in for cron-utils. It reads four of the five dialects db-scheduler names,
-    given the one flag that says where the seconds live, which is why validation here is a parse
-    rather than a check.
-
-    QUARTZ is the exception: croniter numbers the days of the week differently and lacks some of
-    Quartz's specials, so a QUARTZ pattern is first read the way cron-utils reads it and turned
-    into croniter patterns that mean the same thing (`_quartz.py`).
+    Java db-scheduler reads the pattern with cron-utils, through the definition the style names.
+    croniter computes the times here, but it reads no style the way cron-utils does - it ORs
+    the two day fields where SPRING ANDs them, numbers QUARTZ's weekdays differently, takes `7`
+    in CRON4J - so a pattern is first read the way cron-utils reads it and turned into croniter
+    patterns that mean the same thing (`_cron_utils.py`). Validation is that reading, done here,
+    so a bad pattern fails where the task that owns it is still named.
     """
 
     DISABLED = "-"
 
-    __slots__ = ("_quartz", "cron_style", "pattern", "zone")
+    __slots__ = ("_compiled", "cron_style", "pattern", "zone")
 
     def __init__(
         self,
@@ -323,21 +322,13 @@ class CronSchedule(Schedule):
         thing by installing a `DisabledScheduleExecutionTime` that throws from every method:
         constructing is fine, asking it anything is not.
         """
-        from croniter import CroniterBadCronError, croniter
-
-        self._quartz: QuartzCron | None = None
+        self._compiled: CompiledCron | None = None
         if self.is_disabled:
             return
-        if self.cron_style is CronStyle.QUARTZ:
-            try:
-                self._quartz = compile_quartz(self.pattern)
-            except QuartzError as exc:
-                raise ValueError(f"invalid cron pattern: {self.pattern!r}: {exc}") from exc
-            return
         try:
-            croniter(self.pattern, second_at_beginning=self.cron_style.seconds_first)
-        except (CroniterBadCronError, ValueError) as exc:
-            raise ValueError(f"invalid cron pattern: {self.pattern!r}") from exc
+            self._compiled = compile_cron(self.pattern, self.cron_style.value)
+        except CronError as exc:
+            raise ValueError(f"invalid cron pattern: {self.pattern!r}: {exc}") from exc
 
     def next_execution_time(self, completion: ExecutionComplete) -> datetime:
         """The next time after this one finished, read in this schedule's own zone.
@@ -346,40 +337,24 @@ class CronSchedule(Schedule):
         `0 05 13,20 * * ?` in New York means one o'clock in New York however the row was
         written.
         """
-        from croniter import CroniterBadDateError, croniter
-
         if self.is_disabled:
             raise self._unsupported()
         given = completion.time_done
         last = _in_zone(given, self.zone)
-        if self._quartz is not None:
-            found = self._quartz.next_after(last)
-            if found is None:
-                LOG.error(
-                    "Cron-pattern did not return any further execution-times. This behavior is "
-                    "currently not supported by the scheduler. Setting next execution-time to "
-                    'far-future, aka "NEVER" (%s)',
-                    NEVER,
-                )
-                return _like(NEVER, given)
-            return _like(found, given)
-        iterator = croniter(
-            self.pattern, last, second_at_beginning=self.cron_style.seconds_first
-        )
-        try:
-            following: datetime = iterator.get_next(datetime)
-        except CroniterBadDateError:
+        assert self._compiled is not None
+        found = self._compiled.next_after(last)
+        if found is None:
             # `0 0 0 29 2 MON#1` - the 29th of February that is also the first Monday. No such
             # date exists, and db-scheduler parks it at NEVER rather than letting one
             # unsatisfiable pattern take the poll loop down.
             LOG.error(
                 "Cron-pattern did not return any further execution-times. This behavior is "
-                'currently not supported by the scheduler. Setting next execution-time to '
+                "currently not supported by the scheduler. Setting next execution-time to "
                 'far-future, aka "NEVER" (%s)',
                 NEVER,
             )
             return _like(NEVER, given)
-        return _like(following, given)
+        return _like(found, given)
 
     @property
     def is_deterministic(self) -> bool:

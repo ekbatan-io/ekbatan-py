@@ -2030,3 +2030,25 @@ The user's go-ahead on 2026-12-26 for group 1 of the cross-port open items
    `int` has no upper limit and the writer writes such numbers; and a JSON `null` in a number field
    not declared `| None` stays `None` - refusing it would be a change to every field, not to text
    in a number field. Not taken: refusing both, as Jackson does.
+3. **Cron: every style read the way cron-utils reads it, not just bug 15's four kinds (item 12).**
+   A new twin against Java db-scheduler 16.12.0's own `CronSchedule` found far more than four
+   kinds: SPRING, SPRING53 and CRON4J need *both* day fields to match where croniter takes
+   either; wrapping ranges (`22-2`, `NOV-FEB`) are refused or mean their first value; `L` is
+   dropped from a list; `1#7` in SPRING is `1#0`; CRON4J has a day 0 and no day 7; SPRING53 has
+   `L-3`, `LW` and the nicknames. Patching four kinds would have left the rest, so the QUARTZ port
+   became a port of all five cron-utils definitions (`_quartz.py` is now `_cron_utils.py`).
+   croniter still computes the times: the reading only decides what croniter is given. Not
+   taken: patching the four kinds one by one.
+4. **How the four other styles' days reach croniter.** Their days depend on the month's length and
+   the weekday it starts on, so they are worked out for every kind of month and said as
+   "day d ANDed with these weekdays" (croniter's `day_or=False`) - no year named. A February day
+   that depends on a leap year (`L` is the 28th only in a common year) is said with the years
+   written out, and croniter's year field ends at 2099: after that Python misses that day and
+   Java does not. Kept, written in `PORTING.md`. Not taken: our own time search instead of
+   croniter's.
+5. **Clock changes stay as they were.** The 16 cases of the 1,998 still differing are a daily job
+   at the hour a clock change skips or repeats - Dracula bug 10, left as is by the user on
+   2026-10-16. They differed the same way before; the test pins them so a change shows.
+6. **Compiled patterns are cached** (`lru_cache`, 512). Working out a style's days takes a few
+   milliseconds (up to about 9), and a schedule is read again each time a row is; the result never
+   changes and croniter's state inside is already under a lock.

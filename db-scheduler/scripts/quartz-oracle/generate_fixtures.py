@@ -325,7 +325,7 @@ def probes() -> list[str]:
     whether Java throws is Java's answer.
     """
     sys.path.insert(0, str(HERE.parent.parent / "src"))
-    from db_scheduler.task.schedule._quartz import QuartzError, compile_quartz
+    from db_scheduler.task.schedule._cron_utils import CronError, compile_cron
 
     patterns = sorted({row[0] for name in SUITES for row in SUITES[name]()})
     rows = [(p, "UTC", s, 3) for p in patterns for s in PROBE_STARTS]
@@ -335,8 +335,8 @@ def probes() -> list[str]:
 
     def refused_as_throws(pattern: str) -> bool:
         try:
-            compile_quartz(pattern)
-        except QuartzError as exc:
+            compile_cron(pattern, "QUARTZ")
+        except CronError as exc:
             return "throws when computing" in str(exc)
         return False
 

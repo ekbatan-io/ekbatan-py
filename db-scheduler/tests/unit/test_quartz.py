@@ -14,7 +14,17 @@ import pytest
 
 from db_scheduler.task import ExecutionComplete
 from db_scheduler.task.schedule import NEVER, CronSchedule, CronStyle
-from db_scheduler.task.schedule._quartz import _YEAR, _generator, _parse_expression, compile_quartz
+from db_scheduler.task.schedule._cron_utils import (
+    _YEAR,
+    CompiledCron,
+    _generator,
+    _parse_expression,
+    compile_cron,
+)
+
+
+def compile_quartz(pattern: str) -> CompiledCron:
+    return compile_cron(pattern, "QUARTZ")
 
 MONDAY = datetime(2026, 10, 12, 13, 0, tzinfo=UTC)  # a Monday afternoon
 
