@@ -82,11 +82,18 @@ def scheduled_tasks_table(
 ) -> Table:
     """The table. `name` is settable, as db-scheduler's `tableName` is.
 
+    It may name a schema too, ``orders_jobs.scheduled_tasks``, as db-scheduler's may: Java writes
+    the name into its SQL as it is, so the database reads the part before the dot as the schema -
+    a schema on PostgreSQL, a database on MySQL and MariaDB. SQLAlchemy would quote the whole name
+    as one identifier instead, so one dot is split here into the schema and the table. The
+    indexes are named after the table alone; an index lives in its table's schema.
+
     `persist_timestamp_in_utc` must match the repository reading it, and whatever created the
     table in the first place.
     """
+    schema, table = _split(name)
     return Table(
-        name,
+        table,
         metadata,
         Column("task_name", String(TASK_NAME_LENGTH), nullable=False),
         Column("task_instance", String(TASK_INSTANCE_LENGTH), nullable=False),
@@ -103,10 +110,20 @@ def scheduled_tasks_table(
         Column("version", BigInteger, nullable=False),
         Column("priority", SmallInteger, nullable=True),
         PrimaryKeyConstraint("task_name", "task_instance"),
-        Index(f"{name}_execution_time_idx", "execution_time"),
-        Index(f"{name}_last_heartbeat_idx", "last_heartbeat"),
+        Index(f"{table}_execution_time_idx", "execution_time"),
+        Index(f"{table}_last_heartbeat_idx", "last_heartbeat"),
         # The index the priority poll reads. Without it, ordering by priority then time sorts
         # the whole table on every poll.
-        Index(f"{name}_priority_execution_time_idx", "priority", "execution_time"),
+        Index(f"{table}_priority_execution_time_idx", "priority", "execution_time"),
+        schema=schema,
         extend_existing=True,
     )
+
+
+def _split(name: str) -> tuple[str | None, str]:
+    """``schema.table`` as its two parts; any other name as the table's alone, as before."""
+    if name.count(".") == 1:
+        schema, table = name.split(".")
+        if schema and table:
+            return schema, table
+    return None, name

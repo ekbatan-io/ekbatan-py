@@ -499,3 +499,71 @@ class TestBuilder:
         spread = SchedulerClient.builder(engine, first, second)
 
         assert listed._known_tasks == spread._known_tasks == [first, second]
+
+
+class TestSchemaQualifiedTableName:
+    """``table_name("orders_jobs.scheduled_tasks")``: the table in that schema - a schema on
+    PostgreSQL, a database on MySQL and MariaDB - as Java db-scheduler reads the same name."""
+
+    def test_the_client_and_a_scheduler_use_the_table_in_that_schema(self, engine: Any) -> None:
+        from sqlalchemy import MetaData, text
+
+        from db_scheduler.jdbc import scheduled_tasks_table
+
+        dialect = engine.dialect.name
+        if dialect == "sqlite":
+            pytest.skip("SQLite: a schema there is a database file attached by name")
+        from sqlalchemy import create_engine
+
+        if dialect == "postgresql":
+            admin = engine
+            dropped = "DROP SCHEMA IF EXISTS orders_jobs CASCADE"
+            made = ["CREATE SCHEMA orders_jobs"]
+        else:
+            # A database of its own on the server, made and granted by root as an operator would;
+            # the container's root password is its user's.
+            admin = create_engine(engine.url.set(username="root"))
+            dropped = "DROP DATABASE IF EXISTS orders_jobs"
+            made = [
+                "CREATE DATABASE orders_jobs",
+                f"GRANT ALL ON orders_jobs.* TO '{engine.url.username}'@'%'",
+            ]
+        with admin.begin() as conn:
+            conn.execute(text(dropped))
+            for statement in made:
+                conn.execute(text(statement))
+        table = scheduled_tasks_table(MetaData(), "orders_jobs.scheduled_tasks")
+        table.metadata.create_all(engine)
+        ran: list[str] = []
+        task = Tasks.one_time("send-receipt").execute(
+            lambda instance, context: ran.append(instance.id)
+        )
+        try:
+            client = (
+                SchedulerClient.builder(engine, task)
+                .table_name("orders_jobs.scheduled_tasks")
+                .build()
+            )
+            assert client.schedule_if_not_exists(TaskInstance[Any]("send-receipt", "r-1"), NOW)
+            with engine.connect() as conn:
+                rows = conn.execute(
+                    text("SELECT task_instance FROM orders_jobs.scheduled_tasks")
+                ).scalars().all()
+            assert rows == ["r-1"], "written into the table in orders_jobs"
+
+            scheduler = (
+                create_manual_scheduler(engine)
+                .table_name("orders_jobs.scheduled_tasks")
+                .clock(SettableClock(NOW + timedelta(minutes=1)))
+                .add_tasks(task)
+                .start()
+            )
+            scheduler.run_any_due_executions()
+
+            assert ran == ["r-1"], "the scheduler found it there and ran it"
+            assert client.get_scheduled_executions() == []
+        finally:
+            with admin.begin() as conn:
+                conn.execute(text(dropped))
+            if admin is not engine:
+                admin.dispose()
