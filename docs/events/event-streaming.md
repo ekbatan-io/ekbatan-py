@@ -485,12 +485,15 @@ field path**. It is never forced into a default:
 | `decimal`, `timestamp-millis`/`-micros`/`-nanos`, `date`, `uuid` | Handled as those types. A decimal too precise for the schema's scale fails rather than rounding silently |
 | A number in a `string` field | Its text, every digit, as written: `120.50` arrives as `"120.50"`, `1E-7` as `"1E-7"`. The same text a Protobuf `string` field gets. Use it for a decimal with no limit on its decimal places |
 | `"NaN"`, `"Infinity"` or `"-Infinity"` in a `double` or `float` field | That value. This library writes those three as text, as Java does; any other text fails, as in Protobuf |
+| An enum value the enum lacks: a name it doesn't have (`"BLUE"`, or `"Green"` where it has `GREEN`), `true`, `1.5`, or `None` in a list of enums | Fails, naming the field; never the enum's first value. Protobuf refuses the same |
 | A timestamp given as a **number** | Taken to be already in the unit the schema declares — no scaling. `1700000000000` in a `timestamp-micros` field reads as 1.7 million microseconds: January 1970, not November 2023. A number carries no unit, so nothing can detect the mistake |
 | A field absent from the JSON | Its schema default, or a failure if it has none |
 | A field present in the JSON but not in the schema | Dropped, with one WARN — so an additive change to an event class cannot take the pipeline down, but the drift is visible |
 
 The two rows on a `string` field and on NaN arrive with Java's next release: 1.3.2's Avro
-transform refuses a number in a `string` field, and NaN or Infinity in a `double`.
+transform refuses a number in a `string` field, and NaN or Infinity in a `double`. The enum row's
+Protobuf half arrives with it too: 1.3.2's Protobuf transform drops such a value without a word,
+so the field reads as the enum's first value, and a list or a map loses the entry.
 
 **Protobuf: a number that can be null.** Declare it `optional` (`optional double amount = 3;`)
 or use a wrapper type such as `google.protobuf.DoubleValue`. A `None` in the payload then

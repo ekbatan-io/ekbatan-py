@@ -28,7 +28,7 @@ and [the databases](#the-databases) apply to you.
 | `date`, `time` | `LocalDate`, `LocalTime` | `NaiveDate`, `NaiveTime` | Yes. |
 | `timedelta` | `Duration` | `TimeDelta` | Yes, as text such as `PT1.5S`. Python keeps microseconds. |
 | `bytes` | `byte[]` | `Vec<u8>` | Yes, as base64. |
-| an `Enum` | an enum | an enum | Yes, by name. |
+| an `Enum` | an enum | an enum | Yes, by name. A Rust enum without `rename_all` writes a variant as spelled, `Red`, which Python and Java refuse where their enum has `RED`. |
 | `UUID`, `Id`, `ShardedId` | `UUID`, `Id`, `ShardedId` | `Uuid`, `Id`, `ShardedId` | Yes. |
 
 ## Zone names
@@ -53,8 +53,9 @@ at any length, so nothing is rounded or refused on the way.
 
 - **Microseconds.** A time or a duration with nanoseconds, from Java or Rust, is read with the
   nanoseconds cut: `...00.123456789Z` is read as `...00.123456`. Nothing warns.
-- **Whole numbers up to 4,300 digits.** A longer one in an `int` field is refused; that is
-  Python's own limit for turning text into an `int`. A `Decimal` field has no such limit.
+- **Whole numbers up to 4,300 digits.** A longer one in an `int` field is refused, both when an
+  event is written and when one is read; that is Python's own limit for turning an `int` into
+  text and back. A `Decimal` field has no such limit.
 - **Years 1 to 9999.** A time in year 10000 or later is refused when it is read.
 - **Durations up to 999,999,999 days.** A longer one is refused when it is read.
 - **Text in a number field** is read the way Java reads it: `"5"` into an `int` is 5, and `"5.0"`,
@@ -64,7 +65,9 @@ at any length, so nothing is rounded or refused on the way.
 ## Avro and Protobuf
 
 - **JSON** carries the text exactly as it was written.
-- **Avro** keeps times to the microsecond only, between any two services, Java to Java too. A
+- **Avro**: a `timestamp-micros` field keeps times to the microsecond only, between any two
+  services, Java to Java too; a `timestamp-nanos` field keeps nanoseconds, which fastavro hands
+  over as a plain number. A
   decimal comes back at the scale its schema names: `120.50` in a `decimal(38,18)` arrives as
   `120.500000000000000000`, the same number. A decimal with more places than the schema has is
   refused, not rounded. A decimal with no limit on its decimal places goes in a `string` field,
@@ -74,6 +77,9 @@ at any length, so nothing is rounded or refused on the way.
 - **Protobuf** has no decimal type: put a decimal in a `string` field and it arrives as written.
   An empty list and a missing list arrive the same. A number that can be `None` needs `optional`
   (or a wrapper type such as `DoubleValue`): a plain number field turns `None` into `0`.
+- **An enum name the schema lacks**, or one in the wrong case, is refused by both transforms,
+  naming the field. In Protobuf that arrives with Java's next release: 1.3.2's Protobuf
+  transform gives the field the enum's first value instead.
 
 ## The databases
 
