@@ -20,8 +20,8 @@ and [the databases](#the-databases) apply to you.
 | Python | Java | Rust | Arrives unchanged? |
 | --- | --- | --- | --- |
 | `str` | `String` | `String` | Yes, at any length. PostgreSQL refuses the zero character, see [the databases](#the-databases). |
-| `int` | `long` | `i64` | Yes, up to Java's `long` range. Python reads a bigger one; Java refuses it. |
-| `Decimal` | `BigDecimal` | `Decimal` | Yes between Python and Java, every digit. Rust holds 28 significant digits and rounds a longer number to 28 today. Java refuses a number longer than 1,000 characters when it reads one, today. |
+| `int` | `long` | `i64` | Yes, up to Java's `long` range. Python reads a bigger one, up to 4,300 digits; Java refuses it in a `long`. |
+| `Decimal` | `BigDecimal` | `Decimal` | Yes between Python and Java, every digit. A Rust `Decimal` holds 28 significant digits and refuses a longer number; a Rust `BigDecimal` keeps every digit. Java refuses a number longer than 1,000 characters when it reads one, today. |
 | `float` | `double` | `f64` | Yes, including `NaN`, `Infinity` and `-Infinity`, which all three write as the text `"NaN"`, `"Infinity"` and `"-Infinity"`. |
 | `Instant` | `Instant` | `DateTime<Utc>` | Yes. Python keeps microseconds: nanoseconds from Java or Rust are cut. |
 | `LocalDateTime` | `LocalDateTime` | `NaiveDateTime` | Yes, to the microsecond in Python. |
@@ -54,6 +54,8 @@ at any length, so nothing is rounded or refused on the way.
 
 - **Microseconds.** A time or a duration with nanoseconds, from Java or Rust, is read with the
   nanoseconds cut: `...00.123456789Z` is read as `...00.123456`. Nothing warns.
+- **Whole numbers up to 4,300 digits.** A longer one in an `int` field is refused; that is
+  Python's own limit for turning text into an `int`. A `Decimal` field has no such limit.
 - **Years 1 to 9999.** A time in year 10000 or later is refused when it is read.
 - **Durations up to 999,999,999 days.** A longer one is refused when it is read.
 - **Text in a number field** is read the way Java reads it: `"5"` into an `int` is 5, and `"5.0"`,
