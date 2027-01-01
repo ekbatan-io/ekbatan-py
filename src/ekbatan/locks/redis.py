@@ -102,7 +102,7 @@ _UNLOCK = (
 UNLOCK_MESSAGE = 0
 
 #: How long the unlock latch lives: Redisson's `(timeout + retryInterval) * retryAttempts` at its
-#: defaults, `(3000 + 1500) * 3` ms.
+#: defaults before 4.x, `(3000 + 1500) * 3` ms (Redisson 4.8.0 sends a command up to 4 times).
 _LATCH_MILLIS = 13_500
 
 #: The longest a waiter sleeps before asking again when the key has no TTL to wait out - which a
